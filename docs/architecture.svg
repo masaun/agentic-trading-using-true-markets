@@ -27,7 +27,7 @@
   <rect x="716" y="82" width="210" height="52" rx="6" class="box st"/><text x="821" y="104" text-anchor="middle" class="t">User store (.data/users.json)</text><text x="821" y="120" text-anchor="middle" class="s">userId, wallets, signer key, orders</text>
 
   <rect x="514" y="160" width="412" height="170" rx="8" class="box ag"/>
-  <text x="528" y="182" class="h">Internal Agent — src/api/agent</text>
+  <text x="528" y="182" class="h">Internal Agent — src/app/api/agent</text>
   <text x="528" y="204" class="t">① Parse intent (LLM)  ② Risk guardrails (MAX_ORDER_USD)</text>
   <text x="528" y="224" class="t">③ Asset lookup  ④ Quote / create order  ⑤ Sign payloads</text>
   <text x="528" y="244" class="t">⑥ Execute  ⑦ Settlement poll  ⑧ Tx hash → explorer URL</text>
@@ -36,7 +36,7 @@
   <text x="528" y="302" class="s">Private signer keys never reach the browser or the LLM.</text>
 
   <rect x="514" y="352" width="412" height="140" rx="8" class="box ex"/>
-  <text x="528" y="374" class="h">True Markets client — src/api/truemarkets</text>
+  <text x="528" y="374" class="h">True Markets client — src/app/api/truemarkets</text>
   <text x="528" y="396" class="t">signing.ts  ES256 org token · P-256 payload stamp</text>
   <text x="528" y="414" class="t">client.ts   users · assets · orders · execute · status</text>
   <text x="528" y="432" class="t">explorer.ts tx hash discovery → Solscan / Etherscan / …</text>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { AgentEvent, StepEvent, TradeResult } from "@/api/agent/types";
+import type { AgentEvent, StepEvent, TradeResult } from "@/app/api/agent/types";
 import ResultTable from "./ResultTable";
 import type { Account } from "./types";
 

@@ -1,4 +1,4 @@
-import type { TradeResult } from "@/api/agent/types";
+import type { TradeResult } from "@/app/api/agent/types";
 
 export default function ResultTable({ r }: { r: TradeResult }) {
   const rows: [string, React.ReactNode][] = [

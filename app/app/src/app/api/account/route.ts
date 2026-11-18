@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import * as tm from "@/api/truemarkets/client";
-import { getUserByName, publicUser, saveUser } from "@/api/truemarkets/store";
+import * as tm from "@/app/api/truemarkets/client";
+import { getUserByName, publicUser, saveUser } from "@/app/api/truemarkets/store";
 import { COOKIE, currentUser } from "../../session";
 
 export const runtime = "nodejs";

@@ -1,4 +1,4 @@
-import { runAgent } from "@/api/agent";
+import { runAgent } from "@/app/api/agent";
 import { currentUser } from "../../session";
 
 export const runtime = "nodejs";

@@ -11,7 +11,7 @@ An agentic trading app for the True Markets *Call for Builders*: chat with an AI
 | Path | Contents |
 | --- | --- |
 | [app/](app/) | Documentation entry for the app ([app/README.md](app/README.md)) |
-| [app/app/](app/app/) | Next.js project (UI, internal agent in `src/api/agent`, Gateway client) |
+| [app/app/](app/app/) | Next.js project (UI, internal agent in `src/app/api/agent`, Gateway client) |
 | [docs/architecture.svg](docs/architecture.svg) | Architecture diagram |
 | `contracts/`, `scripts/` | Reserved (currently empty) |
 

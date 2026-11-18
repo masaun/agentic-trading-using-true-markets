@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { getUserById } from "@/api/truemarkets/store";
+import { getUserById } from "@/app/api/truemarkets/store";
 
 export const COOKIE = "tm_uid";
 

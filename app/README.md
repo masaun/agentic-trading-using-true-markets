@@ -10,7 +10,7 @@ Chat-driven trading of stocks and ETFs through the [True Markets Gateway API](ht
 | --- | --- |
 | Layout | Left menu bar (Trade / Portfolio / History) · price chart on the left · chat on the right · **Connect Wallet** top right |
 | Account | A new user creates a Gateway account (`POST /v1/account/organizations/{org}/users`). The Gateway provisions a Solana + EVM wallet. A per-user P-256 signer key is generated server-side |
-| Trading | Prompts such as `Buy $50 of AAPL` or `Sell 2 shares of SPY` are sent to the internal agent (`src/api/agent`) |
+| Trading | Prompts such as `Buy $50 of AAPL` or `Sell 2 shares of SPY` are sent to the internal agent (`src/app/api/agent`) |
 | Confidential LLM | The agent calls NEAR AI Cloud (OpenAI-compatible, TEE-backed) to turn the prompt into a validated JSON intent |
 | Live status | Each stage (intent → risk check → asset lookup → order → sign → execute → settle → tx hash) is streamed under the user's message |
 | Result | A table with order id, asset, amount, status, **transaction hash and block-explorer link** |
@@ -35,9 +35,9 @@ npm run dev                  # http://localhost:3000
 | Path | Role |
 | --- | --- |
 | `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, Chat, ConnectButton, ResultTable, Panels |
-| `app/api/*/route.ts` | `account`, `agent` (NDJSON stream), `orders`, `portfolio`, `prices` |
-| `api/agent/` | Agent: `index.ts` (pipeline), `llm.ts` (NEAR AI + validation), `types.ts` |
-| `api/truemarkets/` | `client.ts`, `signing.ts` (ES256 token, P-256 payload stamps), `explorer.ts`, `store.ts`, `mock.ts` |
+| `app/api/*/route.ts` | HTTP routes: `account`, `agent` (NDJSON stream), `orders`, `portfolio`, `prices` |
+| `app/api/agent/` (beside its route) | Agent: `index.ts` (pipeline), `llm.ts` (NEAR AI + validation), `types.ts` |
+| `app/api/truemarkets/` (library, no route) | `client.ts`, `signing.ts` (ES256 token, P-256 payload stamps), `explorer.ts`, `store.ts`, `mock.ts` |
 
 ## Security notes
 

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import * as tm from "@/api/truemarkets/client";
+import * as tm from "@/app/api/truemarkets/client";
 import { currentUser } from "../../session";
 
 export const runtime = "nodejs";
