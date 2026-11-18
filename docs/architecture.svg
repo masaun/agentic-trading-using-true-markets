@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="13">
+  <title>Agentic Trading using True Markets — architecture</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
+    <style>
+      .box{fill:#fff;stroke:#94a3b8;stroke-width:1.2}
+      .ui{fill:#eff6ff;stroke:#3b82f6}.ag{fill:#f5f3ff;stroke:#8b5cf6}.ex{fill:#ecfdf5;stroke:#10b981}.st{fill:#fffbeb;stroke:#f59e0b}
+      .t{fill:#0f172a}.s{fill:#475569;font-size:11px}.h{font-weight:700;font-size:14px;fill:#0f172a}
+      .l{stroke:#475569;stroke-width:1.4;fill:none}.lab{fill:#334155;font-size:11px}
+    </style>
+  </defs>
+  <rect width="960" height="560" fill="#f8fafc"/>
+  <text x="20" y="28" class="h" font-size="16">Agentic Trading using True Markets</text>
+
+  <!-- Browser -->
+  <rect x="20" y="45" width="440" height="210" rx="10" class="box ui" fill-opacity=".5"/>
+  <text x="34" y="68" class="h">Browser — Next.js UI (src/app, src/components)</text>
+  <rect x="34" y="82" width="70" height="160" rx="6" class="box"/><text x="69" y="150" text-anchor="middle" class="t">Menu</text><text x="69" y="166" text-anchor="middle" class="s">Trade</text><text x="69" y="180" text-anchor="middle" class="s">Portfolio</text><text x="69" y="194" text-anchor="middle" class="s">History</text>
+  <rect x="112" y="82" width="190" height="160" rx="6" class="box"/><text x="207" y="150" text-anchor="middle" class="t">Price chart</text><text x="207" y="166" text-anchor="middle" class="s">lightweight-charts (left)</text>
+  <rect x="310" y="82" width="140" height="160" rx="6" class="box"/><text x="380" y="130" text-anchor="middle" class="t">Chat (right)</text><text x="380" y="148" text-anchor="middle" class="s">prompt → live steps</text><text x="380" y="162" text-anchor="middle" class="s">→ result table</text><text x="380" y="176" text-anchor="middle" class="s">(tx hash + explorer)</text>
+  <rect x="330" y="50" width="124" height="22" rx="11" class="box" fill="#4f8cff"/><text x="392" y="65" text-anchor="middle" fill="#fff" font-size="12">Connect Wallet ⌃ right</text>
+
+  <!-- Next server -->
+  <rect x="500" y="45" width="440" height="470" rx="10" class="box" fill-opacity=".5" fill="#f1f5f9"/>
+  <text x="514" y="68" class="h">Next.js server (Node runtime)</text>
+  <rect x="514" y="82" width="190" height="52" rx="6" class="box"/><text x="609" y="104" text-anchor="middle" class="t">Route handlers</text><text x="609" y="120" text-anchor="middle" class="s">/api/account · /agent (NDJSON) · /orders</text>
+  <rect x="716" y="82" width="210" height="52" rx="6" class="box st"/><text x="821" y="104" text-anchor="middle" class="t">User store (.data/users.json)</text><text x="821" y="120" text-anchor="middle" class="s">userId, wallets, signer key, orders</text>
+
+  <rect x="514" y="160" width="412" height="170" rx="8" class="box ag"/>
+  <text x="528" y="182" class="h">Internal Agent — src/api/agent</text>
+  <text x="528" y="204" class="t">① Parse intent (LLM)  ② Risk guardrails (MAX_ORDER_USD)</text>
+  <text x="528" y="224" class="t">③ Asset lookup  ④ Quote / create order  ⑤ Sign payloads</text>
+  <text x="528" y="244" class="t">⑥ Execute  ⑦ Settlement poll  ⑧ Tx hash → explorer URL</text>
+  <text x="528" y="270" class="s">Every step is emitted as an event and streamed to the chat UI.</text>
+  <text x="528" y="286" class="s">LLM output is validated (sanitize) before it can touch the order flow.</text>
+  <text x="528" y="302" class="s">Private signer keys never reach the browser or the LLM.</text>
+
+  <rect x="514" y="352" width="412" height="140" rx="8" class="box ex"/>
+  <text x="528" y="374" class="h">True Markets client — src/api/truemarkets</text>
+  <text x="528" y="396" class="t">signing.ts  ES256 org token · P-256 payload stamp</text>
+  <text x="528" y="414" class="t">client.ts   users · assets · orders · execute · status</text>
+  <text x="528" y="432" class="t">explorer.ts tx hash discovery → Solscan / Etherscan / …</text>
+  <text x="528" y="452" class="t">mock.ts     offline simulator (no credentials → fake hashes)</text>
+  <text x="528" y="476" class="s">Mock mode is shown as “Simulation mode” in the UI.</text>
+
+  <!-- External -->
+  <rect x="20" y="300" width="440" height="95" rx="10" class="box ag"/>
+  <text x="34" y="322" class="h">NEAR AI Cloud (docs.near.ai)</text>
+  <text x="34" y="342" class="t">OpenAI-compatible /v1/chat/completions</text>
+  <text x="34" y="360" class="s">Inference inside TEEs — prompt stays confidential</text>
+  <text x="34" y="376" class="s">Default model: zai-org/GLM-5.1-FP8</text>
+
+  <rect x="20" y="415" width="440" height="100" rx="10" class="box ex"/>
+  <text x="34" y="437" class="h">True Markets Gateway API (api.truemarkets.co)</text>
+  <text x="34" y="457" class="t">POST /v1/auth/api-key/token · POST …/users (Solana + EVM wallet)</text>
+  <text x="34" y="473" class="t">GET /v1/gateway/assets · POST /orders · POST /orders/{id}/execute</text>
+  <text x="34" y="489" class="t">GET /orders/{id} · GET /balances · GET …/transactions</text>
+
+  <!-- arrows -->
+  <path class="l" marker-end="url(#a)" d="M460 150 H514"/><text x="470" y="142" class="lab">HTTP</text>
+  <path class="l" marker-end="url(#a)" d="M609 134 V160"/>
+  <path class="l" marker-end="url(#a)" d="M821 134 V160" stroke-dasharray="4 3"/>
+  <path class="l" marker-end="url(#a)" d="M609 330 V352"/>
+  <path class="l" marker-end="url(#a)" d="M514 245 H470 V350 H460"/><text x="472" y="300" class="lab">① intent</text>
+  <path class="l" marker-end="url(#a)" d="M514 440 H460"/><text x="468" y="434" class="lab">HTTPS</text>
+  <path class="l" d="M514 130 H480 V100" stroke-dasharray="3 3"/>
+  <text x="20" y="545" class="s">Flow: prompt → NEAR AI intent → guardrails → Gateway order → sign → execute → tx hash → table in chat.</text>
+</svg>
