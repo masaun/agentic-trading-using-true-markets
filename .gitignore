@@ -1,0 +1,119 @@
+# -------------------------------------- #
+#        AI Agent related Files          #
+# -------------------------------------- #
+# Claude Code
+.claude/
+
+
+# ---------------------------------------- #
+#        ZK circuit related Files          #
+# ---------------------------------------- #
+# Circuit artifacts
+target/
+
+
+# -------------------------------------------- #
+#        Smart Contract related Files          #
+# -------------------------------------------- #
+# Compiler files
+cache/
+out/
+foundry.lock
+
+# Ignores development (and goerli) broadcast logs
+broadcast/*
+!/broadcast
+/broadcast/*/31337/
+/broadcast/*/5/
+/broadcast/**/dry-run/
+
+
+# ------------------------------------------ #
+#        Environment Variable Files          #
+# ------------------------------------------ #
+# Dotenv file
+.env
+.env.local
+.env.bak
+
+
+# -------------------------------------- #
+#        TS/JS Node module Files         #
+# -------------------------------------- #
+# Node modules
+node_modules/
+package-lock.json
+yarn.lock
+bun.lock
+bun.lockb
+
+
+# -------------------------- #
+#        Other Files         #
+# -------------------------- #
+# Other files
+.DS_Store
+
+# Docs
+#docs/
+
+
+
+node_modules/
+.next/
+out/
+dist/
+build/
+*.tsbuildinfo
+package-lock.json
+bun.lock
+
+# env
+.env
+.env.local
+.env.*.local
+app/.env
+agent-skills/.env
+agent-demo/.env
+
+# demo persistence
+app/data/*.json
+
+# Foundry (contracts/) — out/ already covered above
+contracts/cache/
+# real testnet/mainnet deployment broadcasts are kept as an audit trail;
+# local anvil (chain 31337) dry-run broadcasts are not
+contracts/broadcast/*
+foundry.lock
+
+# logs
+*.log
+npm-debug.log*
+
+# OS
+.DS_Store
+
+# editors
+.vscode/*
+!.vscode/extensions.json
+.idea/
+
+# LLM
+.claude
+
+# app runtime data (verifier keys, proving systems)
+app/.data/
+
+
+
+# ---------------------------------------- #
+#        App / SDK related Files           #
+# ---------------------------------------- #
+node_modules/
+.next/
+.data/
+.env
+.env.local
+next-env.d.ts
+*.tsbuildinfo
+contracts/lib/
