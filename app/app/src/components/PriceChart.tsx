@@ -12,7 +12,7 @@ export default function PriceChart({ symbol, onSymbol }: { symbol: string; onSym
   const [draft, setDraft] = useState(symbol);
   const [last, setLast] = useState<{ px: number; chg: number } | null>(null);
 
-  useEffect(() => setDraft(symbol), [symbol]);
+  useEffect(() => { setDraft(symbol); }, [symbol]);
 
   useEffect(() => {
     if (!box.current) return;
