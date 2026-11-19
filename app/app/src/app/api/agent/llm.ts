@@ -1,11 +1,15 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import { SKILL_DIR, helpText } from "./agent-skills/scripts/cli";
 import type { TradeIntent } from "./types";
 
-const SYSTEM = `You are the intent parser of a trading agent. Convert the user's message into JSON ONLY (no prose, no markdown):
-{"action":"trade"|"chat","side":"buy"|"sell","symbol":"TICKER","amount":number,"unit":"usd"|"shares","reply":"short text for chat"}
-Rules: action is "trade" only if the user clearly asks to buy or sell a stock/ETF/asset. "$100 of AAPL" => unit usd. "3 shares of TSLA" => unit shares. Symbols are uppercase tickers. For anything else use action "chat" and put a brief helpful answer in reply. Never invent amounts.`;
+export interface ChatMsg {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
 
-/** Confidential inference through NEAR AI Cloud (TEE-backed, OpenAI-compatible). */
-export async function parseWithNearAI(prompt: string): Promise<TradeIntent> {
+/** Confidential inference through NEAR AI Cloud (TEE-backed, OpenAI-compatible). Returns the raw text. */
+export async function nearChat(messages: ChatMsg[]): Promise<string> {
   const base = process.env.NEAR_AI_BASE_URL ?? "https://cloud-api.near.ai/v1";
   const res = await fetch(`${base}/chat/completions`, {
     method: "POST",
@@ -16,19 +20,37 @@ export async function parseWithNearAI(prompt: string): Promise<TradeIntent> {
     body: JSON.stringify({
       model: process.env.NEAR_AI_MODEL ?? "zai-org/GLM-5.1-FP8",
       temperature: 0,
-      max_tokens: 400,
-      messages: [
-        { role: "system", content: SYSTEM },
-        { role: "user", content: prompt },
-      ],
+      max_tokens: 600,
+      messages,
     }),
   });
   if (!res.ok) throw new Error(`NEAR AI ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
-  const content: string = data.choices?.[0]?.message?.content ?? "";
-  const match = content.match(/\{[\s\S]*\}/);
-  if (!match) throw new Error("NEAR AI returned no JSON");
-  return sanitize(JSON.parse(match[0]));
+  return data.choices?.[0]?.message?.content ?? "";
+}
+
+export type AgentTurn = { command: string } | { reply: string };
+
+/** Validate untrusted model output: a command line (length-capped) or a reply. Non-JSON text is treated as the reply. */
+export function parseTurn(content: string): AgentTurn {
+  const m = content.match(/\{[\s\S]*\}/);
+  if (m) {
+    try {
+      const j = JSON.parse(m[0]);
+      if (typeof j.command === "string" && j.command.trim() && j.command.length <= 200) return { command: j.command.trim() };
+      if (typeof j.reply === "string") return { reply: j.reply.slice(0, 1500) };
+    } catch {
+      /* fall through */
+    }
+  }
+  return { reply: content.trim().slice(0, 1500) || "I couldn't process that request." };
+}
+
+/** Load the skill the agent follows: SKILL.md body (frontmatter stripped) + live command help from the CLI registry. */
+export async function loadSkillPrompt(): Promise<string> {
+  const raw = await fs.readFile(path.join(SKILL_DIR, "SKILL.md"), "utf8").catch(() => "");
+  const body = raw.replace(/^---[\s\S]*?---\s*/, "");
+  return `You are the trading agent of an app built on True Markets. Follow this skill exactly.\n\n${body}\n\n## Live command list (from scripts/cli)\n${helpText()}`;
 }
 
 /** Validate untrusted model output: never pass it on unchecked. */
