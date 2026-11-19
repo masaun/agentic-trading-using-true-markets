@@ -16,28 +16,31 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/account, /agent (NDJSON), /orders"]
+    R["Route handlers<br/>/api/account, /agent (NDJSON), /orders, /prices"]
     A["Internal agent<br/>1 parse intent, 2 risk guardrails, 3 asset lookup,<br/>4 quote/order, 5 sign, 6 execute, 7 settle, 8 tx hash"]
     T["True Markets client<br/>signing.ts, client.ts, explorer.ts, mock.ts"]
     U[("User store<br/>.data/users.json")]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
-  G["True Markets Gateway API<br/>api.truemarkets.co"]
+  G["True Markets Gateway API<br/>api.truemarkets.co (orders, execution)"]
+  M["True Markets Market Data API<br/>candles for the price chart"]
   UI -- HTTP --> R --> A
   A -- intent --> N
   A --> T -- HTTPS --> G
   R --- U
+  R -- /prices --> M
   A -. live steps .-> UI
 ```
 
 | Layer | Role |
 | --- | --- |
 | Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/orders`) and a server-side user store |
+| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/orders`, `/api/prices`) and a server-side user store |
 | Internal agent | Parse intent → risk guardrails → asset lookup → quote/order → sign → execute → settle → tx hash and explorer URL |
 | True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, explorer lookup, offline simulator |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
+| True Markets Market Data API | Public daily candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart; no API key |
 
 ## Features
 
@@ -78,6 +81,7 @@ npm run dev                  # http://localhost:3000
 
 - LLM output is untrusted: it is schema-validated, and orders above `MAX_ORDER_USD` are refused.
 - Signer private keys are stored server-side only (`.data/users.json`, git-ignored, mode 600). **Use a KMS/HSM and real authentication in production** — the demo identifies users by username + cookie only.
-- The price chart is an *indicative simulated series*; the Gateway docs expose no market-data endpoint. The executed price comes from the Gateway quote.
+- The price chart uses real daily closes from the True Markets Market Data API (`/v1/defi/market/prices/candles`, no key). Tokenized listings are tried as `TICKER`, `TICKERC`, `TICKERX`. Tickers without a series (for example VOO, IWM) fall back to an *indicative simulated series*, and the chart says so. The executed price comes from the Gateway quote.
+- Orders stay on the Gateway API: the Trading API exposes the same order endpoints but acts on one personal account, whereas this app creates a wallet per chat user with `TM-On-Behalf-Of`.
 - The Gateway order/transaction response schemas are only partly documented. Transaction hashes are discovered defensively (`explorer.ts`) and the explorer is chosen from the asset's chain. Verify against live responses before relying on them.
 - Orders execute immediately on a clear prompt (no confirm step); add one before real-money use.

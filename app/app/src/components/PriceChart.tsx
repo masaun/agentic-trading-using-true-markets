@@ -11,6 +11,7 @@ export default function PriceChart({ symbol, onSymbol }: { symbol: string; onSym
   const series = useRef<ISeriesApi<"Area"> | null>(null);
   const [draft, setDraft] = useState(symbol);
   const [last, setLast] = useState<{ px: number; chg: number } | null>(null);
+  const [indicative, setIndicative] = useState(false);
 
   useEffect(() => { setDraft(symbol); }, [symbol]);
 
@@ -35,6 +36,7 @@ export default function PriceChart({ symbol, onSymbol }: { symbol: string; onSym
       .then((r) => r.json())
       .then((j) => {
         if (off || !series.current) return;
+        setIndicative(!!j.indicative);
         series.current.setData(j.data);
         chart.current?.timeScale().fitContent();
         const n = j.data.length;
@@ -60,7 +62,11 @@ export default function PriceChart({ symbol, onSymbol }: { symbol: string; onSym
       </div>
       <div className="chips">{QUICK.map((q) => <button key={q} className="chip" onClick={() => onSymbol(q)}>{q}</button>)}</div>
       <div className="chart-box" ref={box} />
-      <div className="note">Indicative daily series for visualisation only — the executed price comes from the True Markets quote.</div>
+      <div className="note">
+        {indicative
+          ? "No True Markets market data for this ticker — showing an indicative simulated series. The executed price comes from the order quote."
+          : "Daily closes from the True Markets Market Data API. The executed price comes from the order quote."}
+      </div>
     </>
   );
 }
