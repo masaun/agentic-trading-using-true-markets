@@ -14,7 +14,7 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [turns]);
+  useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]);
 
   const patch = (id: number, fn: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? fn(t) : t)));
 
