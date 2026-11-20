@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import * as tm from "@/app/api/truemarkets/client";
-import { explorerUrl, findTxHashes } from "@/app/api/truemarkets/explorer";
+import { chainMatches, explorerUrl, findTxHashes, normalizeChain } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
 import { addOrder, type StoredUser } from "@/app/api/truemarkets/store";
 import type { AgentEvent, TradeResult } from "../../../types";
@@ -41,6 +41,7 @@ const ETF_HINT = new Set(["SPY", "QQQ", "VOO", "IWM", "GLD", "VTI", "DIA", "ARKK
 const TERMINAL = ["complete", "canceled", "failed"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SYMBOL = /^[A-Za-z0-9.\-]{1,12}$/;
+const CHAIN = /^[A-Za-z][A-Za-z0-9 _\-]{1,30}$/;
 
 function symbolArg(s: string | undefined): string {
   if (!s || !SYMBOL.test(s)) throw new Error("A ticker symbol is required (letters/digits, e.g. AAPL)");
@@ -56,13 +57,16 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     emit({ type: "step", id, label, status, detail });
 
   const side = p.positionals[0];
-  if (side !== "buy" && side !== "sell") return fail("Usage: trade <buy|sell> SYMBOL (--usd N | --shares N) [--dry-run]");
+  if (side !== "buy" && side !== "sell") return fail("Usage: trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME] [--dry-run]");
   const symbol = symbolArg(p.positionals[1]);
   const usd = numFlag(p, "usd");
   const shares = numFlag(p, "shares");
   if ((usd === undefined) === (shares === undefined)) return fail("Give exactly one of --usd or --shares");
   const unit = usd !== undefined ? "usd" : "shares";
   const amount = (usd ?? shares)!;
+  const chainFlag = p.flags.chain;
+  if (chainFlag !== undefined && (typeof chainFlag !== "string" || !CHAIN.test(chainFlag))) return fail("--chain needs a chain name, e.g. --chain base or --chain base-sepolia");
+  const chain = typeof chainFlag === "string" ? normalizeChain(chainFlag) : undefined;
   const dry = p.flags["dry-run"] === true;
   emit({ type: "symbol", symbol });
 
@@ -76,9 +80,15 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
 
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "running");
     const assets = await tm.listAssets();
-    const asset = assets.find((a) => a.symbol.toUpperCase() === symbol);
-    if (!asset) throw new Error(`${symbol} is not tradable on the Gateway. Examples: ${assets.slice(0, 6).map((a) => a.symbol).join(", ")}`);
-    step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `${asset.symbol} · ${asset.chain} · ${asset.venue}`);
+    const listings = assets.filter((a) => a.symbol.toUpperCase() === symbol);
+    if (!listings.length) throw new Error(`${symbol} is not tradable on the Gateway. Examples: ${assets.slice(0, 6).map((a) => a.symbol).join(", ")}`);
+    // Requested chain -> exact listing on that chain. No chain -> first listing (alternatives are shown).
+    const asset = chain ? listings.find((a) => chainMatches(a.chain, chain)) : listings[0];
+    if (!asset) {
+      throw new Error(`${symbol} is not available on "${chain}". Available chains for ${symbol}: ${listings.map((a) => a.chain).join(", ")}`);
+    }
+    const others = listings.filter((a) => a !== asset).map((a) => a.chain);
+    step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `${asset.symbol} · ${asset.chain} · ${asset.venue}${!chain && others.length ? ` (also on: ${others.join(", ")})` : ""}`);
 
     if (dry) {
       return { ok: true, text: `Dry run OK: ${side} ${amount} ${unit} of ${symbol} is tradable on ${asset.chain} (${asset.venue}). Nothing was ordered.`, data: { dryRun: true, asset } };
@@ -163,9 +173,10 @@ const balances: Command["run"] = async (_p, { user }) => {
 };
 
 const assets: Command["run"] = async (p) => {
+  const chainQ = typeof p.flags.chain === "string" ? p.flags.chain : undefined;
   const q = typeof p.flags.search === "string" ? p.flags.search.toUpperCase() : p.positionals[0]?.toUpperCase();
   const limit = numFlag(p, "limit") ?? 25;
-  const all = await tm.listAssets();
+  const all = (await tm.listAssets()).filter((a) => !chainQ || chainMatches(a.chain, chainQ));
   const hit = (q ? all.filter((a) => a.symbol.toUpperCase().includes(q)) : all).slice(0, limit);
   return { ok: true, data: hit, text: hit.length ? hit.map((a) => `${a.symbol} (${a.chain}, ${a.venue})`).join("; ") : `No assets match "${q}".` };
 };
@@ -221,14 +232,14 @@ const skill: Command["run"] = async (p) => {
 export const COMMANDS: Command[] = [
   {
     name: "trade", mutating: true, bool: ["dry-run"],
-    summary: "Buy or sell a stock/ETF with a market order (quote → sign → execute → settle → tx hash).",
-    usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--dry-run]",
-    examples: ["trade buy AAPL --usd 50", "trade sell SPY --shares 2", "trade buy NVDA --usd 25 --dry-run"],
+    summary: "Buy or sell a stock/ETF on the chosen chain (default: first listing) with a market order (quote → sign → execute → settle → tx hash).",
+    usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME] [--dry-run]",
+    examples: ["trade buy AAPL --usd 50", "trade buy AAPL --usd 50 --chain base-sepolia", "trade sell SPY --shares 2", "trade buy NVDA --usd 25 --dry-run"],
     run: trade,
   },
   { name: "account", summary: "Show the connected account and its Solana/EVM wallet addresses.", usage: "account", examples: ["account"], run: account },
   { name: "balances", summary: "Show wallet balances available for trading.", usage: "balances", examples: ["balances"], run: balances },
-  { name: "assets", summary: "List tradable assets on the Gateway, optionally filtered by ticker substring.", usage: "assets [QUERY] [--limit N]", examples: ["assets", "assets AA --limit 5"], run: assets },
+  { name: "assets", summary: "List tradable assets on the Gateway, optionally filtered by ticker substring.", usage: "assets [QUERY] [--chain NAME] [--limit N]", examples: ["assets", "assets AA --limit 5", "assets AAPL --chain base"], run: assets },
   { name: "price", summary: "Daily-close price statistics from the True Markets Market Data API.", usage: "price SYMBOL [--days N]", examples: ["price AAPL", "price TSLA --days 90"], run: price },
   { name: "orders", summary: "Recent orders placed from this app (newest first).", usage: "orders [--limit N]", examples: ["orders --limit 5"], run: orders },
   { name: "order", summary: "Live status of one order from the Gateway.", usage: "order <order-id>", examples: ["order 7f3c0a52-…"], run: order },

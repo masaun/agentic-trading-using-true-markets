@@ -24,6 +24,7 @@ npm run dev                       # in app/app
 npm run cli -- signup alice       # or: login alice
 npm run cli -- price AAPL --days 30
 npm run cli -- trade buy AAPL --usd 50 --dry-run
+npm run cli -- trade buy AAPL --usd 50 --chain base-sepolia   # pick the chain
 npm run cli -- trade buy AAPL --usd 50 --json
 ```
 

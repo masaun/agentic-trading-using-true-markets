@@ -30,7 +30,8 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
       return emit({ type: "reply", text: r.text });
     }
     const flag = intent.unit === "shares" ? "--shares" : "--usd";
-    const r = await execute(`trade ${intent.side} ${intent.symbol} ${flag} ${intent.amount}`, ctx);
+    const chain = intent.chain ? ` --chain ${intent.chain}` : "";
+    const r = await execute(`trade ${intent.side} ${intent.symbol} ${flag} ${intent.amount}${chain}`, ctx);
     if (!r.ok) emit({ type: "reply", text: r.text });
     return;
   }

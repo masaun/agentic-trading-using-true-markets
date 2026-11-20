@@ -31,30 +31,32 @@
   <text x="528" y="204" class="t">① LLM reads SKILL.md → emits {"command"} / {"reply"}</text>
   <text x="528" y="224" class="t">② Runs it via tmcli  ③ Result fed back to the LLM (≤6 turns)</text>
   <text x="528" y="244" class="t">④ Final reply + live steps / result table to the chat</text>
-  <text x="528" y="270" class="s">Every step is emitted as an event and streamed to the chat UI.</text>
-  <text x="528" y="286" class="s">LLM output is validated (parseTurn); the CLI enforces all guardrails.</text>
-  <text x="528" y="302" class="s">Private signer keys never reach the browser or the LLM.</text>
+  <text x="528" y="262" class="t">Chain from the prompt: “on Base Sepolia” → trade --chain base-sepolia</text>
+  <text x="528" y="282" class="s">Every step is emitted as an event and streamed to the chat UI.</text>
+  <text x="528" y="298" class="s">LLM output is validated (parseTurn); the CLI enforces all guardrails.</text>
+  <text x="528" y="314" class="s">Private signer keys never reach the browser or the LLM.</text>
 
   <rect x="514" y="352" width="412" height="108" rx="8" class="box ag"/>
   <text x="528" y="374" class="h">Agent Skill + CLI — src/app/api/agent/agent-skills</text>
   <text x="528" y="394" class="t">SKILL.md · references/*.md  (agentskills.io format)</text>
   <text x="528" y="412" class="t">scripts/cli: commands.ts · parse.ts · tmcli.mjs</text>
-  <text x="528" y="430" class="t">trade · balances · account · assets · price · orders · order</text>
+  <text x="528" y="430" class="t">trade [--chain] · balances · account · assets · price · orders · order</text>
   <text x="528" y="448" class="s">POST /api/agent/agent-skills  ← terminal `tmcli` / external agents</text>
 
   <g transform="translate(0,120)">
-  <rect x="514" y="352" width="412" height="140" rx="8" class="box ex"/>
+  <rect x="514" y="352" width="412" height="152" rx="8" class="box ex"/>
   <text x="528" y="374" class="h">True Markets client — src/app/api/truemarkets</text>
   <text x="528" y="396" class="t">signing.ts  ES256 org token · P-256 payload stamp</text>
   <text x="528" y="414" class="t">client.ts   Gateway: users · assets · orders · execute · status</text>
-  <text x="528" y="432" class="t">explorer.ts tx hash discovery → Solscan / Etherscan / …</text>
-  <text x="528" y="452" class="t">mock.ts     offline simulator (no credentials → fake hashes)</text>
-  <text x="528" y="476" class="s">Mock mode is shown as “Simulation mode” in the UI.</text>
+  <text x="528" y="432" class="t">explorer.ts tx hash → explorer (mainnet + testnet)</text>
+  <text x="528" y="450" class="t">e.g. Base → Basescan · Base Sepolia → sepolia.basescan.org</text>
+  <text x="528" y="468" class="t">mock.ts     offline simulator (no credentials → fake hashes)</text>
+  <text x="528" y="488" class="s">Mock mode is shown as “Simulation mode” in the UI.</text>
 
-  <rect x="514" y="512" width="412" height="76" rx="8" class="box ui"/>
-  <text x="528" y="534" class="h">Prices route — src/app/api/prices</text>
-  <text x="528" y="554" class="t">Maps ticker → TICKER / TICKERC / TICKERX, fetches 180d × 1d candles</text>
-  <text x="528" y="572" class="s">Public data, no key. Simulated series only if no candles exist.</text>
+  <rect x="514" y="524" width="412" height="76" rx="8" class="box ui"/>
+  <text x="528" y="546" class="h">Prices route — src/app/api/prices</text>
+  <text x="528" y="566" class="t">Maps ticker → TICKER / TICKERC / TICKERX, fetches 180d × 1d candles</text>
+  <text x="528" y="584" class="s">Public data, no key. Simulated series only if no candles exist.</text>
   </g>
 
   <!-- External -->
@@ -87,5 +89,5 @@
   <path class="l" marker-end="url(#a)" d="M514 560 H460"/><text x="468" y="554" class="lab">HTTPS</text>
   <path class="l" d="M514 130 H480 V100" stroke-dasharray="3 3"/>
   <path class="l" marker-end="url(#a)" d="M514 700 H460"/><text x="468" y="694" class="lab">HTTPS</text>
-  <text x="20" y="755" class="s">Flow: prompt → NEAR AI (reads SKILL.md) → tmcli command → guardrails → Gateway order → sign → execute → tx hash → table in chat. Chart: Market Data candles.</text>
+  <text x="20" y="755" class="s">Flow: prompt → NEAR AI (reads SKILL.md) → tmcli command → guardrails → Gateway order on chosen chain → sign → execute → tx hash → table in chat. Chart: Market Data candles.</text>
 </svg>

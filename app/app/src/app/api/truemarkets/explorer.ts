@@ -1,18 +1,47 @@
-const EXPLORERS: Record<string, string> = {
-  solana: "https://solscan.io/tx/",
-  ethereum: "https://etherscan.io/tx/",
-  evm: "https://etherscan.io/tx/",
-  base: "https://basescan.org/tx/",
-  arbitrum: "https://arbiscan.io/tx/",
-  optimism: "https://optimistic.etherscan.io/tx/",
-  polygon: "https://polygonscan.com/tx/",
-};
+/**
+ * Block explorers per chain. Testnets are listed FIRST so that e.g. "base-sepolia"
+ * matches before "base". Each entry: [aliases, tx URL prefix, URL suffix].
+ */
+const EXPLORER_TABLE: [string[], string, string][] = [
+  // Testnets
+  [["base-sepolia", "base_sepolia", "basesepolia"], "https://sepolia.basescan.org/tx/", ""],
+  [["arbitrum-sepolia", "arbitrum_sepolia", "arbitrumsepolia", "arb-sepolia"], "https://sepolia.arbiscan.io/tx/", ""],
+  [["optimism-sepolia", "optimism_sepolia", "optimismsepolia", "op-sepolia"], "https://sepolia-optimism.etherscan.io/tx/", ""],
+  [["polygon-amoy", "polygon_amoy", "polygonamoy", "amoy"], "https://amoy.polygonscan.com/tx/", ""],
+  [["ethereum-sepolia", "ethereum_sepolia", "sepolia"], "https://sepolia.etherscan.io/tx/", ""],
+  [["solana-devnet", "solana_devnet", "devnet"], "https://solscan.io/tx/", "?cluster=devnet"],
+  [["solana-testnet", "solana_testnet"], "https://solscan.io/tx/", "?cluster=testnet"],
+  // Mainnets
+  [["solana"], "https://solscan.io/tx/", ""],
+  [["base"], "https://basescan.org/tx/", ""],
+  [["arbitrum"], "https://arbiscan.io/tx/", ""],
+  [["optimism"], "https://optimistic.etherscan.io/tx/", ""],
+  [["polygon"], "https://polygonscan.com/tx/", ""],
+  [["ethereum", "evm"], "https://etherscan.io/tx/", ""],
+];
+
+/** Canonical chain id: lowercase, spaces/underscores -> "-" ("Base Sepolia" -> "base-sepolia"). */
+export function normalizeChain(c: string): string {
+  return c.toLowerCase().trim().replace(/[\s_]+/g, "-");
+}
+
+/** Does a Gateway asset's chain match the chain the user asked for? Exact on the canonical id. */
+export function chainMatches(assetChain: string, requested: string): boolean {
+  return normalizeChain(assetChain) === normalizeChain(requested);
+}
+
+/** Chains the app can link to an explorer (canonical ids). Used by the agent prompt and the mock catalog. */
+export const KNOWN_CHAINS = [
+  "solana", "ethereum", "base", "arbitrum", "optimism", "polygon",
+  "solana-devnet", "ethereum-sepolia", "base-sepolia", "arbitrum-sepolia", "optimism-sepolia", "polygon-amoy",
+];
 
 export function explorerUrl(chain: string | undefined, hash: string): string {
   const c = (chain ?? "").toLowerCase();
-  const key = Object.keys(EXPLORERS).find((k) => c.includes(k));
-  const prefix = key ? EXPLORERS[key] : hash.startsWith("0x") ? EXPLORERS.evm : EXPLORERS.solana;
-  return prefix + hash;
+  const hit = EXPLORER_TABLE.find(([aliases]) => aliases.some((a) => c.includes(a)));
+  if (hit) return hit[1] + hash + hit[2];
+  // Unknown chain: guess from the hash format.
+  return (hash.startsWith("0x") ? "https://etherscan.io/tx/" : "https://solscan.io/tx/") + hash;
 }
 
 const HASH_KEYS = ["tx_hash", "transaction_hash", "txhash", "tx_signature", "transaction_signature", "tx_id", "hash"];

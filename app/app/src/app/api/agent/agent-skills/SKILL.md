@@ -27,16 +27,20 @@ Run `help` for the live list (it is generated from the CLI source, so it is alwa
 
 | Command | Purpose |
 | --- | --- |
-| `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--dry-run]` | **Moves funds.** Market order: quote → sign → execute → settle → tx hash |
+| `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--chain NAME] [--dry-run]` | **Moves funds.** Market order on the chosen chain: quote → sign → execute → settle → tx hash |
 | `balances` | Wallet balances |
 | `account` | Username and Solana/EVM wallet addresses |
-| `assets [QUERY] [--limit N]` | Tradable tickers on the Gateway |
+| `assets [QUERY] [--chain NAME] [--limit N]` | Tradable tickers on the Gateway (optionally only one chain) |
 | `price SYMBOL [--days N]` | Daily-close stats (last, change %, high/low) from the Market Data API |
 | `orders [--limit N]` | Recent orders from this app |
 | `order <order-id>` | Live order status |
 | `skill [references/<file>.md]` | List / read extra docs, e.g. `references/trading-workflows.md` |
 
-Flags: `--usd` dollar amount of the quote currency, `--shares` number of shares, `--dry-run` validate and check tradability without ordering.
+Flags: `--usd` dollar amount of the quote currency, `--shares` number of shares, `--chain` the chain to trade on (see below), `--dry-run` validate and check tradability without ordering.
+
+## Chains
+
+When the user names a chain ("buy $50 of AAPL **on Base Sepolia**"), pass it as `--chain` using the lowercase id with hyphens: `solana`, `ethereum`, `base`, `arbitrum`, `optimism`, `polygon`, and the testnets `solana-devnet`, `ethereum-sepolia`, `base-sepolia`, `arbitrum-sepolia`, `optimism-sepolia`, `polygon-amoy`. Do not guess a chain the user did not name; omit `--chain` and the first listing is used (the result shows the others). If the ticker is not listed on that chain, the CLI replies with the chains that are. Use `assets SYMBOL` to see them. Mention the chain and whether it is a testnet in your reply.
 
 ## Rules
 
@@ -48,6 +52,8 @@ Flags: `--usd` dollar amount of the quote currency, `--shares` number of shares,
 6. Keep replies short. No investment advice.
 
 ## Examples
+
+User: *Buy $20 of SPY on Base Sepolia* → `{"command":"trade buy SPY --usd 20 --chain base-sepolia"}`
 
 User: *Buy $50 of AAPL* → `{"command":"trade buy AAPL --usd 50"}` → then `{"reply":"Bought $50 of AAPL. Order …, tx …"}`
 

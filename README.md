@@ -2,7 +2,7 @@
 
 An agentic trading app for the True Markets *Call for Builders*: chat with an AI agent to buy or sell stocks and ETFs through the [True Markets Gateway](https://docs.truemarkets.co/gateway). Intent parsing runs confidentially on [NEAR AI Cloud](https://docs.near.ai).
 
-**Flow:** create account → prompt an order → NEAR AI (which has read the agent skill) runs `tmcli` commands → risk guardrails → Gateway quote/order → sign → execute → settle → result table with transaction hash and block-explorer URL. Each step is shown live in the chat.
+**Flow:** create account → prompt an order → NEAR AI (which has read the agent skill) runs `tmcli` commands → risk guardrails → chain selection (e.g. "on Base Sepolia") → Gateway quote/order → sign → execute → settle → result table with transaction hash and block-explorer URL (mainnet or testnet, e.g. Base → Basescan, Base Sepolia → sepolia.basescan.org). Each step is shown live in the chat.
 
 ## Architecture
 
@@ -20,7 +20,7 @@ flowchart LR
   subgraph S["Next.js server"]
     R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/agent-skills, /orders, /prices"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
-    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade, balances, account, assets, price, orders, order"]
+    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain, balances, account, assets, price, orders, order"]
     T["True Markets client<br/>signing.ts, client.ts, explorer.ts, mock.ts"]
     U[("User store<br/>.data/users.json")]
   end
@@ -57,6 +57,26 @@ flowchart LR
 | [app/app/src/app/api/agent/agent-skills/](app/app/src/app/api/agent/agent-skills/) | Agent Skill (`SKILL.md`, `references/`) and the `tmcli` CLI (`scripts/cli`) |
 | [docs/architecture.svg](docs/architecture.svg) | Architecture diagram |
 | `contracts/`, `scripts/` | Reserved (currently empty) |
+
+## Supported chains & block explorers
+
+| Chain | Family | Network | Matched chain names | Block explorer |
+|---|---|---|---|---|
+| Ethereum | EVM | Mainnet | `ethereum`, `evm` | [etherscan.io](https://etherscan.io) |
+| Ethereum | EVM | Testnet (Sepolia) | `ethereum-sepolia`, `sepolia` | [sepolia.etherscan.io](https://sepolia.etherscan.io) |
+| Base | EVM | Mainnet | `base` | [basescan.org](https://basescan.org) |
+| Base | EVM | Testnet (Base Sepolia) | `base-sepolia` | [sepolia.basescan.org](https://sepolia.basescan.org) |
+| Arbitrum | EVM | Mainnet | `arbitrum` | [arbiscan.io](https://arbiscan.io) |
+| Arbitrum | EVM | Testnet (Arbitrum Sepolia) | `arbitrum-sepolia` | [sepolia.arbiscan.io](https://sepolia.arbiscan.io) |
+| Optimism | EVM | Mainnet | `optimism` | [optimistic.etherscan.io](https://optimistic.etherscan.io) |
+| Optimism | EVM | Testnet (OP Sepolia) | `optimism-sepolia` | [sepolia-optimism.etherscan.io](https://sepolia-optimism.etherscan.io) |
+| Polygon | EVM | Mainnet | `polygon` | [polygonscan.com](https://polygonscan.com) |
+| Polygon | EVM | Testnet (Amoy) | `polygon-amoy`, `amoy` | [amoy.polygonscan.com](https://amoy.polygonscan.com) |
+| Solana | Solana | Mainnet | `solana` | [solscan.io](https://solscan.io) |
+| Solana | Solana | Devnet | `solana-devnet`, `devnet` | solscan.io `?cluster=devnet` |
+| Solana | Solana | Testnet | `solana-testnet` | solscan.io `?cluster=testnet` |
+
+Names are matched case-insensitively (testnets first); `_` works in place of `-`. Unknown chains fall back to Etherscan (`0x…` hashes) or Solscan. Each user gets a Solana and an EVM wallet.
 
 ## Quick start
 
