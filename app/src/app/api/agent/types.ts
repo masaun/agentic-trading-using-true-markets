@@ -35,5 +35,6 @@ export interface TradeIntent {
   symbol?: string;
   amount?: number;
   unit?: "usd" | "shares";
+  chain?: string;
   reply?: string;
 }

@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
+import { marketData } from "@/app/api/truemarkets/market";
 
 export const dynamic = "force-dynamic";
-
-const MD_BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
 
 const BASE: Record<string, number> = {
   AAPL: 228, TSLA: 345, NVDA: 182, MSFT: 510, AMZN: 225, GOOGL: 280, META: 640,
@@ -11,30 +10,6 @@ const BASE: Record<string, number> = {
 
 function rng(seed: number) {
   return () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
-}
-
-/** Real daily closes from the True Markets Market Data API (public, no API key).
- *  GET /v1/defi/market/prices/candles — tokenized stocks/ETFs are listed as TICKER, TICKERc (Coinbase) or TICKERx (Backed/xStocks). */
-async function marketData(ticker: string) {
-  for (const sym of [ticker, `${ticker}C`, `${ticker}X`]) {
-    const url = `${MD_BASE}/v1/defi/market/prices/candles?symbol=${encodeURIComponent(sym)}&window=180d&resolution=1d`;
-    try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) continue;
-      const j = await res.json();
-      const byTime = new Map<number, number>();
-      for (const c of j.candles ?? []) {
-        const time = Math.floor(Date.parse(c.t) / 1000);
-        const value = Number(c.close);
-        if (Number.isFinite(time) && Number.isFinite(value)) byTime.set(time, value);
-      }
-      const data = [...byTime].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value: Number(value.toFixed(2)) }));
-      if (data.length >= 2) return { source: sym, data };
-    } catch {
-      /* try next symbol */
-    }
-  }
-  return null;
 }
 
 /** Fallback only: INDICATIVE seeded random walk for tickers the Market Data API has no series for. */

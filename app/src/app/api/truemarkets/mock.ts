@@ -1,9 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Wallet } from "./store";
+import { KNOWN_CHAINS } from "./explorer";
 
 /** Offline simulator used when no Gateway credentials are configured. Hashes are FAKE. */
-export const MOCK_ASSETS = ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "GOOGL", "META", "SPY", "QQQ", "VOO", "IWM", "GLD"].map(
-  (symbol) => ({ id: `mock-${symbol.toLowerCase()}`, symbol, chain: "solana", venue: "simulated" }),
+const MOCK_SYMBOLS = ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "GOOGL", "META", "SPY", "QQQ", "VOO", "IWM", "GLD"];
+// Chain-major so the first match for a ticker (the default when no chain is requested) is Solana.
+export const MOCK_ASSETS = KNOWN_CHAINS.flatMap((chain) =>
+  MOCK_SYMBOLS.map((symbol) => ({ id: `mock-${symbol.toLowerCase()}-${chain}`, symbol, chain, venue: "simulated" })),
 );
 
 export function mockWallets(): Wallet[] {
@@ -13,11 +16,12 @@ export function mockWallets(): Wallet[] {
   ];
 }
 
-const orders = new Map<string, { qty: number; asset_id: string; side: string }>();
+const orders = new Map<string, { qty: number; asset_id: string; side: string; chain: string }>();
+const chainOf = (asset_id: string) => MOCK_ASSETS.find((a) => a.id === asset_id)?.chain ?? "solana";
 
 export function mockPlaceOrder(body: { asset_id: string; qty: number; side: string }) {
   const order_id = randomUUID();
-  orders.set(order_id, { qty: body.qty, asset_id: body.asset_id, side: body.side });
+  orders.set(order_id, { qty: body.qty, asset_id: body.asset_id, side: body.side, chain: chainOf(body.asset_id) });
   return {
     order_id,
     quote: { expires_in_seconds: 120, issues: [] },
@@ -27,11 +31,14 @@ export function mockPlaceOrder(body: { asset_id: string; qty: number; side: stri
 
 export function mockExecute(order_id: string) {
   const o = orders.get(order_id);
+  const chain = o?.chain ?? "solana";
   return {
     status: "complete",
     executed_qty: o?.qty ?? 0,
-    chain: "solana",
-    tx_hash: randomBytes(64).toString("base64").replace(/[+/=]/g, "x").slice(0, 88),
+    chain,
+    tx_hash: chain.startsWith("solana")
+      ? randomBytes(64).toString("base64").replace(/[+/=]/g, "x").slice(0, 88)
+      : "0x" + randomBytes(32).toString("hex"),
   };
 }
 

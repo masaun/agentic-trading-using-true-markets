@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "cli": "node src/app/api/agent/agent-skills/scripts/cli/tmcli.mjs"
   },
   "dependencies": {
     "lightweight-charts": "4.2.3",
