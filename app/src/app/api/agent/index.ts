@@ -15,7 +15,7 @@ const LLM_LABEL = "Understanding your request with NEAR AI (confidential inferen
  * Without NEAR_AI_API_KEY a local parser maps the prompt to the same CLI commands.
  */
 export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
-  const ctx = { user, emit, prompt, tradesLeft: { n: 1 } };
+  const ctx = { user, emit, prompt, tradesLeft: { n: 1 }, viaAgent: true };
   const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) =>
     emit({ type: "step", id, label, status, detail });
 
@@ -33,6 +33,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     const chain = intent.chain ? ` --chain ${intent.chain}` : "";
     const r = await execute(`trade ${intent.side} ${intent.symbol} ${flag} ${intent.amount}${chain}`, ctx);
     if (!r.ok) emit({ type: "reply", text: r.text });
+    else emit({ type: "reply", text: "Here is your quote. Review it and click Sign to execute, or Cancel." });
     return;
   }
 

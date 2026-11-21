@@ -16,7 +16,7 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/agent-skills, /orders, /prices"]
+    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /prices"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain, balances, account, assets, price, orders, order"]
     T["True Markets client<br/>signing.ts, client.ts, explorer.ts, mock.ts"]
@@ -40,7 +40,7 @@ flowchart LR
 | Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Connect Wallet |
 | Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/agent/agent-skills`, `/api/orders`, `/api/prices`) and a server-side user store |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
-| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (guardrails → quote → sign → execute → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
 | True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, explorer lookup, offline simulator |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
@@ -52,10 +52,11 @@ flowchart LR
 | --- | --- |
 | Layout | Left menu bar (Trade / Portfolio / History) · price chart on the left · chat on the right · **Connect Wallet** top right |
 | Account | A new user creates a Gateway account (`POST /v1/account/organizations/{org}/users`). The Gateway provisions a Solana + EVM wallet. A per-user P-256 signer key is generated server-side |
-| Trading | Prompts such as `Buy $50 of AAPL` or `Sell 2 shares of SPY` are sent to the internal agent (`src/app/api/agent`), which runs the `trade` CLI command. Name a chain in the prompt (`Buy $20 of SPY on Base Sepolia`) and the agent passes `--chain base-sepolia`; the order is placed on that chain's listing and the result links to that chain's explorer. Without a chain the first listing is used. See "Supported chains & block explorers" |
+| Trading | Prompts such as `Buy $50 of AAPL` or `Sell 2 shares of SPY` are sent to the internal agent (`src/app/api/agent`), which runs the `trade` CLI command up to a **quote**; the user then clicks **Sign** or **Cancel** in the chat before anything executes. Name a chain in the prompt (`Buy $20 of SPY on Base Sepolia`) and the agent passes `--chain base-sepolia`; the order is placed on that chain's listing and the result links to that chain's explorer. Without a chain the first listing is used. See "Supported chains & block explorers" |
 | Agent skill + CLI | The agent learns the platform from `agent-skills/SKILL.md` and acts through `tmcli` (`trade`, `balances`, `account`, `assets`, `price`, `orders`, `order`). Read-only questions like “How is TSLA doing?” or “What is my balance?” work too |
 | Confidential LLM | The agent calls NEAR AI Cloud (OpenAI-compatible, TEE-backed) to turn the prompt into a validated JSON intent |
-| Live status | Each stage (intent → risk check → asset lookup → order → sign → execute → settle → tx hash) is streamed under the user's message |
+| Live status | Each stage (read → check → quote → sign → settle: execute, on-chain settlement, tx hash) is streamed under the user's message |
+| Quote | Before any funds move, the chat shows a quote card (action, asset, amount, chain/venue, expiry) with **Sign** and **Cancel** buttons. Quotes are held server-side, single-use, bound to the user and expire after 2 minutes. The LLM cannot sign: `confirm` is refused for the agent |
 | Result | A table with order id, asset, amount, status, **transaction hash and block-explorer link** |
 
 ### About "Connect Wallet"
@@ -128,4 +129,4 @@ Names are matched case-insensitively (testnets first); `_` works in place of `-`
 - The price chart uses real daily closes from the True Markets Market Data API (`/v1/defi/market/prices/candles`, no key). Tokenized listings are tried as `TICKER`, `TICKERC`, `TICKERX`. Tickers without a series (for example VOO, IWM) fall back to an *indicative simulated series*, and the chart says so. The executed price comes from the Gateway quote.
 - Orders stay on the Gateway API: the Trading API exposes the same order endpoints but acts on one personal account, whereas this app creates a wallet per chat user with `TM-On-Behalf-Of`.
 - The Gateway order/transaction response schemas are only partly documented. Transaction hashes are discovered defensively (`explorer.ts`) and the explorer is chosen from the asset's chain, testnets included (see "Supported chains & block explorers"). Verify against live responses before relying on them.
-- Orders execute immediately on a clear prompt (no confirm step); add one before real-money use.
+- Orders need an explicit **Sign** click on the quote (human-in-the-loop). Pending quotes live in server memory, so they are lost on restart; use a shared store if you run several instances.

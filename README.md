@@ -2,7 +2,7 @@
 
 An agentic trading app for the True Markets *Call for Builders*: chat with an AI agent to buy or sell stocks and ETFs through the [True Markets Gateway](https://docs.truemarkets.co/gateway). Intent parsing runs confidentially on [NEAR AI Cloud](https://docs.near.ai).
 
-**Flow:** create account → prompt an order → NEAR AI (which has read the agent skill) runs `tmcli` commands → risk guardrails → chain selection (e.g. "on Base Sepolia") → Gateway quote/order → sign → execute → settle → result table with transaction hash and block-explorer URL (mainnet or testnet, e.g. Base → Basescan, Base Sepolia → sepolia.basescan.org). Each step is shown live in the chat.
+**Flow:** create account → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, catalog, chain selection e.g. "on Base Sepolia") → **3 Quote** (Gateway quote shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (sign, execute, on-chain settlement) → result table with transaction hash and block-explorer URL (mainnet or testnet, e.g. Base → Basescan, Base Sepolia → sepolia.basescan.org). Each step is shown live in the chat.
 
 ## Architecture
 
@@ -18,7 +18,7 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/agent-skills, /orders, /prices"]
+    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /prices"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain, balances, account, assets, price, orders, order"]
     T["True Markets client<br/>signing.ts, client.ts, explorer.ts, mock.ts"]
@@ -40,9 +40,9 @@ flowchart LR
 | Layer | Role |
 | --- | --- |
 | Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/agent/agent-skills`, `/api/orders`, `/api/prices`) and a server-side user store |
+| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/orders`, `/api/prices`) and a server-side user store |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
-| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (guardrails → quote → sign → execute → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
 | True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, explorer lookup, offline simulator |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |

@@ -4,7 +4,8 @@ import * as tm from "@/app/api/truemarkets/client";
 import { chainMatches, explorerUrl, findTxHashes, normalizeChain } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
 import { addOrder, type StoredUser } from "@/app/api/truemarkets/store";
-import type { AgentEvent, TradeResult } from "../../../types";
+import type { AgentEvent, TradeQuote, TradeResult } from "../../../types";
+import { savePending, takePending } from "../../../pending";
 import { numFlag, parseArgv, type Parsed } from "./parse";
 
 /** Everything a command may touch. Built per request; commands never see signer keys except through `tm`. */
@@ -15,6 +16,8 @@ export interface Ctx {
   prompt?: string;
   /** Remaining real (non dry-run) trades this run may execute. */
   tradesLeft: { n: number };
+  /** True when the internal LLM agent is the caller. It may never sign (see Command.humanOnly). */
+  viaAgent?: boolean;
 }
 
 export interface CmdResult {
@@ -32,6 +35,8 @@ export interface Command {
   examples: string[];
   /** Does this command move money / change state? */
   mutating?: boolean;
+  /** Step 4 (Sign) belongs to the wallet owner: refused when called by the LLM agent. */
+  humanOnly?: boolean;
   bool?: string[];
   run(p: Parsed, ctx: Ctx): Promise<CmdResult>;
 }
@@ -71,12 +76,14 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   emit({ type: "symbol", symbol });
 
   try {
-    // Guardrails (enforced here, so no caller — LLM, CLI or HTTP — can bypass them)
-    step("guard", "Checking risk limits", "running");
+    // Step 1 - Read: the request has been parsed into a structured order.
+    step("read", "Reading your order", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}${chain ? " on " + chain : ""}`);
+    // Step 2 - Check: risk limits + catalog lookup (enforced here, so no caller — LLM, CLI or HTTP — can bypass them)
+    step("guard", "Checking order and risk limits", "running");
     const max = Number(process.env.MAX_ORDER_USD ?? 1000);
     if (unit === "usd" && amount > max) throw new Error(`Amount $${amount} exceeds the per-order limit of $${max}`);
     if (!dry && ctx.tradesLeft.n <= 0) throw new Error("Only one trade may be executed per request");
-    step("guard", "Checking risk limits", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`);
+    step("guard", "Checking order and risk limits", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`);
 
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "running");
     const assets = await tm.listAssets();
@@ -95,17 +102,53 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     }
     ctx.tradesLeft.n--;
 
-    step("order", "Requesting a quote and creating the order", "running");
+    // Step 3 - Quote: ask the Gateway for a quote, then stop. The user decides in the chat UI.
+    step("order", "Requesting a quote from the Gateway", "running");
     const placed = await tm.placeOrder(user, { asset_id: asset.id, qty: amount, qty_unit: unit === "usd" ? "quote" : "base", side });
-    if (!placed.order_id) throw new Error(`No order created: ${JSON.stringify(placed.quote?.issues ?? "unknown issue")}`);
-    step("order", "Requesting a quote and creating the order", "done", `Order ${placed.order_id}`);
+    if (!placed.order_id) throw new Error(`No quote created: ${JSON.stringify(placed.quote?.issues ?? "unknown issue")}`);
+    step("order", "Requesting a quote from the Gateway", "done", `Quote for order ${placed.order_id}`);
 
+    const pending = savePending({
+      userId: user.userId, orderId: placed.order_id, payloads: placed.payloads ?? [], symbol, side,
+      amount: unit === "usd" ? `$${amount.toFixed(2)}` : `${amount} shares`,
+      assetClass: ETF_HINT.has(symbol) ? "ETF" : "Stock", chain: asset.chain, venue: asset.venue,
+      prompt: ctx.prompt ?? `cli: trade ${side} ${symbol}`,
+    });
+    const quote: TradeQuote = {
+      quoteId: pending.id, symbol, assetClass: pending.assetClass, side: pending.side, amount: pending.amount,
+      chain: asset.chain, venue: asset.venue, expiresAt: new Date(pending.expiresAt).toISOString(), simulated: user.mock,
+    };
+    emit({ type: "quote", quote });
+    return {
+      ok: true,
+      data: { awaitingUserSignature: true, ...quote },
+      text: `Quote ready: ${side} ${pending.amount} of ${symbol} on ${asset.chain}. NOT executed yet: the user must click Sign in the chat (quote id ${pending.id}, expires in 2 minutes). Tell the user to review the quote; do not run trade again.`,
+    };
+  } catch (e: any) {
+    step("fail", "Order could not be completed", "error", e.message);
+    return fail(`Order not completed: ${e.message}`);
+  }
+}
+
+// ---------------------------------------------------------------- settle (steps 4-5)
+/** Step 4 (Sign) decision + Step 5 (Settle). Called by the chat UI's Sign / Cancel buttons and by `confirm`; never by the LLM. */
+export async function settleQuote(user: StoredUser, quoteId: string, decision: "sign" | "cancel", emit: (e: AgentEvent) => void): Promise<CmdResult> {
+  const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) =>
+    emit({ type: "step", id, label, status, detail });
+  const q = takePending(quoteId, user.userId);
+  if (!q) return fail("No pending quote with that id (already signed, cancelled, or not yours).");
+  if (q === "expired") return fail("The quote expired. Please place the order again.");
+  if (decision === "cancel") {
+    step("sign", "Order cancelled by you. Nothing was executed", "done");
+    return { ok: true, text: `Cancelled ${q.side} ${q.amount} of ${q.symbol}. Nothing was executed.` };
+  }
+  try {
     step("sign", "Signing the wallet transaction with your signer key", "running");
-    const signatures = tm.signPayloads(user, placed.payloads ?? []);
+    const signatures = tm.signPayloads(user, q.payloads);
     step("sign", "Signing the wallet transaction with your signer key", "done", `${signatures.length} payload(s) signed`);
 
     step("exec", "Submitting the order for execution", "running");
-    const exec = await tm.executeOrder(user, placed.order_id, signatures);
+    const exec = await tm.executeOrder(user, q.orderId, signatures);
     step("exec", "Submitting the order for execution", "done", `Status: ${exec.status}`);
 
     let order: any = exec;
@@ -113,51 +156,49 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       step("settle", "Waiting for on-chain settlement", "running");
       for (let i = 0; i < 20; i++) {
         await sleep(2000);
-        order = await tm.getOrder(user, placed.order_id);
+        order = await tm.getOrder(user, q.orderId);
         if (TERMINAL.includes(order.status)) break;
       }
       step("settle", "Waiting for on-chain settlement", order.status === "complete" ? "done" : "error", `Status: ${order.status}`);
     } else if (!user.mock) {
-      order = { ...exec, ...(await tm.getOrder(user, placed.order_id).catch(() => ({}))) };
+      order = { ...exec, ...(await tm.getOrder(user, q.orderId).catch(() => ({}))) };
     }
     if (order.status === "failed" || order.status === "canceled") throw new Error(`Order ${order.status}`);
 
     step("tx", "Fetching transaction hash", "running");
-    let hits = findTxHashes([exec, order], asset.chain);
+    let hits = findTxHashes([exec, order], q.chain);
     if (!hits.length && !user.mock) {
       const rows = await tm.getOrgTransactions().catch(() => null);
-      const row = (rows?.data ?? []).find((r: any) => r.id === placed.order_id);
-      hits = findTxHashes(row, asset.chain);
+      const row = (rows?.data ?? []).find((r: any) => r.id === q.orderId);
+      hits = findTxHashes(row, q.chain);
     }
-    const txs = hits.map((h) => ({ chain: h.chain || asset.chain, hash: h.hash, url: explorerUrl(h.chain || asset.chain, h.hash) }));
+    const txs = hits.map((h) => ({ chain: h.chain || q.chain, hash: h.hash, url: explorerUrl(h.chain || q.chain, h.hash) }));
     step("tx", "Fetching transaction hash", txs.length ? "done" : "error", txs.length ? undefined : "Gateway has not published a hash yet");
 
     const result: TradeResult = {
-      orderId: placed.order_id,
-      symbol,
-      assetClass: ETF_HINT.has(symbol) ? "ETF" : "Stock",
-      side,
-      amount: unit === "usd" ? `$${amount.toFixed(2)}` : `${amount} shares`,
+      orderId: q.orderId, symbol: q.symbol, assetClass: q.assetClass, side: q.side, amount: q.amount,
       status: order.status ?? "complete",
       executedQty: order.executed_qty != null ? String(order.executed_qty) : undefined,
-      chain: asset.chain,
-      venue: asset.venue,
-      at: new Date().toISOString(),
-      simulated: user.mock,
-      txs,
+      chain: q.chain, venue: q.venue, at: new Date().toISOString(), simulated: user.mock, txs,
     };
-    await addOrder(user.userId, { orderId: result.orderId, at: result.at, prompt: ctx.prompt ?? `cli: trade ${side} ${symbol}`, symbol, side, amount: result.amount, status: result.status, txs });
+    await addOrder(user.userId, { orderId: result.orderId, at: result.at, prompt: q.prompt, symbol: q.symbol, side: q.side, amount: result.amount, status: result.status, txs });
     emit({ type: "result", result });
     return {
       ok: true,
       data: result,
-      text: `Order ${result.orderId} ${result.status}: ${side} ${result.amount} of ${symbol}${result.simulated ? " (simulated)" : ""}. ${txs.length ? "Tx: " + txs.map((t) => t.url).join(", ") : "Tx hash not published yet."}`,
+      text: `Order ${result.orderId} ${result.status}: ${q.side} ${result.amount} of ${q.symbol}${result.simulated ? " (simulated)" : ""}. ${txs.length ? "Tx: " + txs.map((t) => t.url).join(", ") : "Tx hash not published yet."}`,
     };
   } catch (e: any) {
     step("fail", "Order could not be completed", "error", e.message);
     return fail(`Order not completed: ${e.message}`);
   }
 }
+
+const confirm: Command["run"] = async (p, ctx) => {
+  const id = p.positionals[0];
+  if (!id || !/^[0-9a-f-]{36}$/.test(id)) return fail("Usage: confirm <quote-id> [--cancel]");
+  return settleQuote(ctx.user, id, p.flags.cancel === true ? "cancel" : "sign", ctx.emit);
+};
 
 // ---------------------------------------------------------------- read commands
 const account: Command["run"] = async (_p, { user }) => ({
@@ -232,10 +273,16 @@ const skill: Command["run"] = async (p) => {
 export const COMMANDS: Command[] = [
   {
     name: "trade", mutating: true, bool: ["dry-run"],
-    summary: "Buy or sell a stock/ETF on the chosen chain (default: first listing) with a market order (quote → sign → execute → settle → tx hash).",
+    summary: "Read, check and QUOTE a market order for a stock/ETF (default: first listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
     usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME] [--dry-run]",
     examples: ["trade buy AAPL --usd 50", "trade buy AAPL --usd 50 --chain base-sepolia", "trade sell SPY --shares 2", "trade buy NVDA --usd 25 --dry-run"],
     run: trade,
+  },
+  {
+    name: "confirm", mutating: true, humanOnly: true, bool: ["cancel"],
+    summary: "Sign (or --cancel) a pending quote, then settle it. Wallet owner only; the LLM agent cannot run this.",
+    usage: "confirm <quote-id> [--cancel]", examples: ["confirm 0b1c…-…", "confirm 0b1c…-… --cancel"],
+    run: confirm,
   },
   { name: "account", summary: "Show the connected account and its Solana/EVM wallet addresses.", usage: "account", examples: ["account"], run: account },
   { name: "balances", summary: "Show wallet balances available for trading.", usage: "balances", examples: ["balances"], run: balances },

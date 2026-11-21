@@ -1,11 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { AgentEvent, StepEvent, TradeResult } from "@/app/api/agent/types";
+import type { AgentEvent, StepEvent, TradeQuote, TradeResult } from "@/app/api/agent/types";
 import ResultTable from "./ResultTable";
 import type { Account } from "./types";
 
-interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; busy: boolean }
+interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
 const EXAMPLES = ["Buy $50 of AAPL", "Buy 2 shares of SPY", "Sell $25 of TSLA"];
 
@@ -18,36 +18,55 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
 
   const patch = (id: number, fn: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? fn(t) : t)));
 
+  /** Reads an NDJSON agent stream and folds every event into the turn. */
+  async function consume(id: number, res: Response) {
+    if (!res.ok || !res.body) {
+      const j = await res.json().catch(() => ({}));
+      patch(id, (t) => ({ ...t, reply: j.error ?? "Request failed", busy: false }));
+      return;
+    }
+    const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n"); buf = lines.pop()!;
+      for (const l of lines.filter(Boolean)) {
+        const e: AgentEvent = JSON.parse(l);
+        if (e.type === "symbol") onSymbol(e.symbol);
+        else if (e.type === "step") patch(id, (t) => ({ ...t, steps: t.steps.some((s) => s.id === e.id) ? t.steps.map((s) => (s.id === e.id ? e : s)) : [...t.steps, e] }));
+        else if (e.type === "quote") patch(id, (t) => ({ ...t, quote: e.quote }));
+        else if (e.type === "result") patch(id, (t) => ({ ...t, result: e.result }));
+        else if (e.type === "reply") patch(id, (t) => ({ ...t, reply: e.text }));
+      }
+    }
+  }
+
   async function send(prompt: string) {
     if (!prompt.trim() || busy) return;
     const id = Date.now();
     setTurns((t) => [...t, { id, prompt, steps: [], busy: true }]);
     setText(""); setBusy(true);
     try {
-      const res = await fetch("/api/agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }) });
-      if (!res.ok || !res.body) {
-        const j = await res.json().catch(() => ({}));
-        patch(id, (t) => ({ ...t, reply: j.error ?? "Request failed", busy: false }));
-        return;
-      }
-      const reader = res.body.getReader(); const dec = new TextDecoder(); let buf = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        const lines = buf.split("\n"); buf = lines.pop()!;
-        for (const l of lines.filter(Boolean)) {
-          const e: AgentEvent = JSON.parse(l);
-          if (e.type === "symbol") onSymbol(e.symbol);
-          else if (e.type === "step") patch(id, (t) => ({ ...t, steps: t.steps.some((s) => s.id === e.id) ? t.steps.map((s) => (s.id === e.id ? e : s)) : [...t.steps, e] }));
-          else if (e.type === "result") patch(id, (t) => ({ ...t, result: e.result }));
-          else if (e.type === "reply") patch(id, (t) => ({ ...t, reply: e.text }));
-        }
-      }
+      await consume(id, await fetch("/api/agent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompt }) }));
     } catch (e: any) {
       patch(id, (t) => ({ ...t, reply: `Connection error: ${e.message}` }));
     } finally {
       patch(id, (t) => ({ ...t, busy: false })); setBusy(false);
+    }
+  }
+
+  /** Step 4: the user clicks Sign or Cancel on the quote. Step 5 (settle) runs server-side after Sign. */
+  async function decide(id: number, quoteId: string, decision: "sign" | "cancel") {
+    if (busy) return;
+    setBusy(true);
+    patch(id, (t) => ({ ...t, busy: true, decided: decision === "sign" ? "signing" : "cancelled" }));
+    try {
+      await consume(id, await fetch("/api/agent/confirm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ quoteId, decision }) }));
+    } catch (e: any) {
+      patch(id, (t) => ({ ...t, reply: `Connection error: ${e.message}` }));
+    } finally {
+      patch(id, (t) => ({ ...t, busy: false, decided: t.decided === "signing" ? "done" : t.decided })); setBusy(false);
     }
   }
 
@@ -75,6 +94,28 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
                     </li>
                   ))}
                 </ul>
+              )}
+              {t.quote && !t.result && (
+                <div className="quote">
+                  <div className="quote-title">Quote · review before signing</div>
+                  <table className="result"><tbody>
+                    {([
+                      ["Action", <span className={`badge ${t.quote.side}`} key="a">{t.quote.side.toUpperCase()}</span>],
+                      ["Asset", `${t.quote.symbol} (${t.quote.assetClass})`],
+                      ["Amount", t.quote.amount],
+                      ["Network / venue", `${t.quote.chain} · ${t.quote.venue}`],
+                      ["Quote expires", new Date(t.quote.expiresAt).toLocaleTimeString()],
+                    ] as [string, React.ReactNode][]).map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}
+                  </tbody></table>
+                  {!t.decided && (
+                    <div className="quote-actions">
+                      <button className="btn" disabled={busy} onClick={() => decide(t.id, t.quote!.quoteId, "sign")}>Sign</button>
+                      <button className="btn ghost" disabled={busy} onClick={() => decide(t.id, t.quote!.quoteId, "cancel")}>Cancel</button>
+                    </div>
+                  )}
+                  {t.decided === "cancelled" && <div className="note">Cancelled. Nothing was executed.</div>}
+                  {t.quote.simulated && <div className="note">⚠ Simulation mode: nothing real will be traded.</div>}
+                </div>
               )}
               {t.result && <ResultTable r={t.result} />}
               {t.reply && !t.result && <div className="reply">{t.reply}</div>}
