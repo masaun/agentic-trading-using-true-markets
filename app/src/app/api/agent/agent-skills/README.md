@@ -16,4 +16,4 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns.
 4. The model can pull `references/*.md` on demand with the `skill` command (progressive disclosure).
 
-The LLM never receives credentials or signer keys; signing happens inside the `trade` command.
+The LLM never receives credentials or signer keys; signing happens only after the wallet owner clicks **Sign** on the quote (`confirm` / `POST /api/agent/confirm`); the LLM can only produce the quote.

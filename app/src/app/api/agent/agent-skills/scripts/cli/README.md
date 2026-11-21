@@ -12,7 +12,7 @@ Because every path ends in [commands.ts](commands.ts), guardrails (`MAX_ORDER_US
 
 | File | Role |
 | --- | --- |
-| [commands.ts](commands.ts) | Command definitions (`trade`, `balances`, `account`, `assets`, `price`, `orders`, `order`, `skill`), help text |
+| [commands.ts](commands.ts) | Command definitions (`trade`, `confirm`, `balances`, `account`, `assets`, `price`, `orders`, `order`, `skill`), help text |
 | [parse.ts](parse.ts) | Tokenizer (rejects shell metacharacters) and flag parser |
 | [index.ts](index.ts) | `execute()` — never throws, returns `{ ok, text, data }` |
 | [tmcli.mjs](tmcli.mjs) | Zero-dependency Node client with session handling (`~/.config/tmcli/config.json`, mode 600) |
@@ -25,7 +25,8 @@ npm run cli -- signup alice       # or: login alice
 npm run cli -- price AAPL --days 30
 npm run cli -- trade buy AAPL --usd 50 --dry-run
 npm run cli -- trade buy AAPL --usd 50 --chain base-sepolia   # pick the chain
-npm run cli -- trade buy AAPL --usd 50 --json
+npm run cli -- trade buy AAPL --usd 50 --json     # returns a quote id; nothing executes yet
+npm run cli -- confirm <quote-id>                    # you sign + settle (or add --cancel)
 ```
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
