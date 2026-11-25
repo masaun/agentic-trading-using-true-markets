@@ -50,6 +50,47 @@ flowchart LR
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
 
+## How True Markets is used
+
+True Markets provides everything on the trading side of the app: user accounts and wallets, the asset catalog, quotes, order execution, balances, portfolio and price history. All calls that need credentials go through [client.ts](src/app/api/truemarkets/client.ts) on the server. The base URL is `TM_BASE_URL` (default `https://api.truemarkets.co`).
+
+### Authentication and signing
+
+| Credential | Held by | How it is used |
+| --- | --- | --- |
+| Organization API key (`TM_API_KEY_ID`, `TM_API_PRIVATE_KEY`) | Server environment | Signs `{key_id}.{timestamp}` with ES256 to obtain an org token. The token is cached for 55 minutes and sent as `Authorization: Bearer` |
+| `TM-On-Behalf-Of` header | Set per request | Carries the Gateway user id, so orders, balances and portfolio apply to that chat user's wallets |
+| User signer key (P-256, one per user) | Server user store (`.data/users.json`) | The public key is registered when the account is created. After the user clicks **Sign**, the private key stamps each payload returned with the quote ([signing.ts](src/app/api/truemarkets/signing.ts)) |
+
+### Endpoints
+
+| API | Endpoint | Used for | Code | Simulation mode |
+| --- | --- | --- | --- | --- |
+| Auth | `POST /v1/auth/api-key/token` | Exchange the signed API key for an org token | [client.ts](src/app/api/truemarkets/client.ts) | Not called |
+| Account | `POST /v1/account/organizations/{org}/users` | Create a user with Solana and EVM wallets; a `503` (wallets not ready) is retried, up to 5 attempts | [client.ts](src/app/api/truemarkets/client.ts) | Random user id and wallet addresses |
+| Gateway | `GET /v1/gateway/assets` (no key) | Tradable listings per chain for `trade` and `assets` | [client.ts](src/app/api/truemarkets/client.ts) | Built-in ticker list on every known chain |
+| Gateway | `GET /v1/gateway/assets` (no key) | Stock/ETF names, logos, listing descriptions and circulating token supply | [catalog.ts](src/app/api/truemarkets/catalog.ts), [markets.ts](src/app/api/truemarkets/markets.ts) | Live |
+| Gateway | `POST /v1/gateway/orders` | Create a market order and receive its quote and the payloads to sign. Nothing executes yet | [client.ts](src/app/api/truemarkets/client.ts) | Simulated quote |
+| Gateway | `POST /v1/gateway/orders/{id}/execute` | Submit the signatures (`auth_type: "api_key"`) | [client.ts](src/app/api/truemarkets/client.ts) | Immediate fill with a fake tx hash |
+| Gateway | `GET /v1/gateway/orders/{id}` | Poll every 2 seconds (up to 20 times) until `complete`, `canceled` or `failed`; also the `order` command | [client.ts](src/app/api/truemarkets/client.ts), [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) | Simulated status |
+| Gateway | `GET /v1/gateway/organizations/{org}/transactions?type=order` | Fallback lookup when the order responses carry no tx hash | [client.ts](src/app/api/truemarkets/client.ts) | Not called |
+| Gateway | `GET /v1/gateway/balances` | `balances` command; fallback for the Portfolio page | [client.ts](src/app/api/truemarkets/client.ts) | [ledger.ts](src/app/api/truemarkets/ledger.ts) derives them from the order history |
+| Gateway | `GET /v1/gateway/portfolio` | Valued balances and profit and loss on the Portfolio page | [portfolio.ts](src/app/api/truemarkets/portfolio.ts) | [ledger.ts](src/app/api/truemarkets/ledger.ts) |
+| Market Data | `GET /v1/defi/market/prices/candles` (no key) | Price chart, `price` command, portfolio value history and simulated fill prices | [market.ts](src/app/api/truemarkets/market.ts) | Live |
+| Market Data | `GET /v1/defi/market/prices/history/batch` (no key) | Latest price and daily change for the ticker tape, asset picker, chart header and portfolio; Discover page prices and weekly trend | [market.ts](src/app/api/truemarkets/market.ts) | Live |
+
+*Simulation mode* applies when `TM_MOCK=1` or any of `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` is empty. An account created in Simulation mode stays simulated for orders, balances and portfolio. "Live" means the public endpoint is still called.
+
+### One order, call by call
+
+| Step | Triggered by | True Markets calls |
+| --- | --- | --- |
+| 1 Read | The user's prompt | None (NEAR AI turns it into a `trade` command) |
+| 2 Check | `trade` | `GET /v1/gateway/assets` to find the listing, on the requested chain if one is named |
+| 3 Quote | `trade` | `POST /v1/gateway/orders`; the app holds the payloads for 2 minutes |
+| 4 Sign | The user clicks **Sign** | None (payloads are stamped on the server). **Cancel** discards the quote without calling execute |
+| 5 Settle | After signing | `POST .../execute`, then `GET /v1/gateway/orders/{id}`, plus the organization transactions list if no tx hash was found |
+
 ## Features
 
 | Area | What it does |
@@ -87,7 +128,7 @@ Clicking the asset (top left of the chart) opens **Select Asset**: every Stock a
 **Asset details.** [`/api/profile?symbol=AAPL`](src/app/api/profile/route.ts) returns a short description and key facts, from the first of these that has them:
 
 1. [etfs.ts](src/app/api/profile/etfs.ts): built-in summaries for SPY, QQQ, VOO, IWM and GLD (issuer, what it tracks, launch year).
-2. [wikimedia.ts](src/app/api/profile/wikimedia.ts): the Wikipedia summary, plus CEO, founding year, headquarters, industry and website from Wikidata. Facts are community-maintained and may lag. Tickers other than AAPL, AMZN, GOOGL, META, MSFT, NVDA and TSLA are looked up through the Wikidata query service, which rate-limits heavily.
+2. [wikimedia.ts](src/app/api/profile/wikimedia.ts): the Wikipedia summary, plus CEO, founding year, headquarters, industry and website from Wikidata. Facts are community-maintained and may lag. Tickers other than AAPL, AMZN, ANT, GOOGL, META, MSFT, NVDA, SPCX and TSLA are looked up through the Wikidata query service, which rate-limits heavily.
 3. The True Markets listing's own description, which describes the token more than the company. Without any of these the card says no description is available.
 
 | Data | Source | Called by | What the source receives | App cache | If unavailable |

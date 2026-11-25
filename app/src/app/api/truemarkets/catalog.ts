@@ -9,6 +9,9 @@ const SUFFIX: Record<string, RegExp> = { coinbase: /C$/, xstocks: /X$/, ondo: /O
 /** The catalog has no ETF flag, so funds are recognised by name. */
 const FUND_NAME = /\b(ETF|ETN|Fund)\b|^(iShares|SPDR|Vanguard|Invesco|ProShares|Direxion|Global X|VanEck|WisdomTree|Roundhill|KraneShares|Volatility Shares|abrdn Physical)\s/i;
 
+/** Everyday names where a listing carries the legal one. News ranking matches on this name too. */
+const NAMES: Record<string, string> = { SPCX: "SpaceX" };
+
 interface Listing {
   symbol: string;
   name?: string;
@@ -70,7 +73,7 @@ async function simulatedStocks(): Promise<{ stocks: Stock[]; complete: boolean }
       symbol,
       underlying: symbol,
       etf: matches.length ? matches.some((m) => FUND_NAME.test(m.name ?? "")) : undefined,
-      name: matches.find((m) => m.name)?.name,
+      name: NAMES[symbol] ?? matches.find((m) => m.name)?.name,
       icon: matches.find((m) => isImage(m.icon))?.icon,
     };
   });
@@ -87,7 +90,7 @@ async function liveStocks(): Promise<Stock[]> {
       symbol,
       underlying: underlying(symbol, a.issuer),
       etf: funds.has(underlying(symbol, a.issuer)),
-      name: a.name,
+      name: NAMES[symbol] ?? a.name,
       icon: isImage(a.icon) ? a.icon : undefined,
       address: a.address ?? undefined,
     };

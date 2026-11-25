@@ -52,6 +52,23 @@ flowchart LR
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
 
+## How True Markets is used
+
+True Markets is the trading and market-data platform behind the app. The [Gateway API](https://docs.truemarkets.co/gateway) gives each chat user an account with a Solana and an EVM wallet, quotes and executes their market orders, and reports balances and portfolio. The Market Data API supplies the prices. NEAR AI only turns a prompt into a command: every True Markets call is made by the Next.js server, so the LLM never receives API credentials or signer keys.
+
+| App feature | True Markets API | Endpoints | Access | Simulation mode |
+| --- | --- | --- | --- | --- |
+| API sign-in | Auth | `POST /v1/auth/api-key/token` | Organization API key | Not called |
+| Create account (**Connect Wallet**) | Account | `POST /v1/account/organizations/{org}/users` | Org token | Simulated account and wallets |
+| Asset list, logos, token supply | Gateway | `GET /v1/gateway/assets` | Public | Live for names, logos and supply; the tradable list is simulated |
+| Quote (step 3) | Gateway | `POST /v1/gateway/orders` | Org token, on behalf of the user | Simulated quote |
+| Sign and settle (steps 4-5) | Gateway | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, `GET /v1/gateway/organizations/{org}/transactions` | Org token; execution also needs the user's signature | Simulated fill and fake tx hash |
+| Balances and portfolio | Gateway | `GET /v1/gateway/balances`, `GET /v1/gateway/portfolio` | Org token, on behalf of the user | Derived from the order history and live daily closes |
+| Price chart and agent `price` command | Market Data | `GET /v1/defi/market/prices/candles` | Public | Live |
+| Ticker tape, asset picker, Discover, latest quotes | Market Data | `GET /v1/defi/market/prices/history/batch` | Public | Live |
+
+*Simulation mode* applies when `TM_MOCK=1` or any of `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` is empty. The Gateway order and transaction response schemas are only partly documented, so verify them against live responses. See [app/README.md](app/README.md#how-true-markets-is-used) for authentication, signing and the code behind each endpoint.
+
 ## Layout
 
 | Path | Contents |
@@ -83,7 +100,7 @@ Clicking the asset (top left of the chart) opens **Select Asset**: every Stock a
 **Asset details.** [`/api/profile?symbol=AAPL`](app/src/app/api/profile/route.ts) returns a short description and key facts, from the first of these that has them:
 
 1. [etfs.ts](app/src/app/api/profile/etfs.ts): built-in summaries for SPY, QQQ, VOO, IWM and GLD (issuer, what it tracks, launch year).
-2. [wikimedia.ts](app/src/app/api/profile/wikimedia.ts): the Wikipedia summary, plus CEO, founding year, headquarters, industry and website from Wikidata. Facts are community-maintained and may lag. Tickers other than AAPL, AMZN, GOOGL, META, MSFT, NVDA and TSLA are looked up through the Wikidata query service, which rate-limits heavily.
+2. [wikimedia.ts](app/src/app/api/profile/wikimedia.ts): the Wikipedia summary, plus CEO, founding year, headquarters, industry and website from Wikidata. Facts are community-maintained and may lag. Tickers other than AAPL, AMZN, ANT, GOOGL, META, MSFT, NVDA, SPCX and TSLA are looked up through the Wikidata query service, which rate-limits heavily.
 3. The True Markets listing's own description, which describes the token more than the company. Without any of these the card says no description is available.
 
 | Data | Source | Called by | What the source receives | App cache | If unavailable |

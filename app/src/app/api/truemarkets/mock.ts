@@ -3,7 +3,7 @@ import type { Wallet } from "./store";
 import { KNOWN_CHAINS } from "./explorer";
 
 /** Offline simulator used when no Gateway credentials are configured. Hashes are FAKE. */
-const MOCK_SYMBOLS = ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "GOOGL", "META", "SPY", "QQQ", "VOO", "IWM", "GLD"];
+const MOCK_SYMBOLS = ["AAPL", "TSLA", "NVDA", "MSFT", "AMZN", "GOOGL", "META", "ANT", "SPCX", "SPY", "QQQ", "VOO", "IWM", "GLD"];
 // Chain-major so the first match for a ticker (the default when no chain is requested) is Solana.
 export const MOCK_ASSETS = KNOWN_CHAINS.flatMap((chain) =>
   MOCK_SYMBOLS.map((symbol) => ({ id: `mock-${symbol.toLowerCase()}-${chain}`, symbol, chain, venue: "simulated" })),

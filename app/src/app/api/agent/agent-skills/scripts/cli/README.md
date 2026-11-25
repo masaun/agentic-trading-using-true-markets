@@ -31,6 +31,25 @@ npm run cli -- confirm <quote-id>                    # you sign + settle (or add
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
 
+## True Markets APIs behind each command
+
+`tmcli.mjs` talks only to the app server. The commands call True Markets from there, through [truemarkets/](../../../../truemarkets/), so the caller never handles API credentials or signer keys.
+
+| Command | True Markets calls | Simulation mode |
+| --- | --- | --- |
+| `signup` (`tmcli.mjs` only) | `POST /v1/account/organizations/{org}/users` | Simulated account |
+| `login` (`tmcli.mjs` only) | None (reconnects an account stored on the server) | Same |
+| `trade` | `GET /v1/gateway/assets`, then `POST /v1/gateway/orders` for the quote (`--dry-run` stops after the first) | Simulated assets and quote |
+| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found (`--cancel` calls none) | Simulated fill and fake tx hash |
+| `balances` | `GET /v1/gateway/balances` | Derived from the order history and `GET /v1/defi/market/prices/candles` |
+| `assets` | `GET /v1/gateway/assets` | Built-in ticker list |
+| `price` | `GET /v1/defi/market/prices/candles` | Live |
+| `order` | `GET /v1/gateway/orders/{id}` | Simulated status |
+| `account`, `orders` | None (read from the server's user store) | Same |
+| `skill` | None (reads the skill's Markdown files) | Same |
+
+Calls that need credentials use an org token, and per-user calls add `TM-On-Behalf-Of`. See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
+
 ## Adding a command
 
 Add an entry to `COMMANDS` in [commands.ts](commands.ts) (name, summary, usage, examples, `run`), then list it in the table in [../../SKILL.md](../../SKILL.md). `help` is generated from the registry, so the agent and the CLI see it immediately.

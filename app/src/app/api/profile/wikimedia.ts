@@ -16,10 +16,12 @@ interface Article {
 const KNOWN: Record<string, Article> = {
   AAPL: { id: "Q312", title: "Apple Inc." },
   AMZN: { id: "Q3884", title: "Amazon (company)" },
+  ANT: { id: "Q116758847", title: "Anthropic" },
   GOOGL: { id: "Q20800404", title: "Alphabet Inc." },
   META: { id: "Q380", title: "Meta Platforms" },
   MSFT: { id: "Q2283", title: "Microsoft" },
   NVDA: { id: "Q182477", title: "Nvidia" },
+  SPCX: { id: "Q193701", title: "SpaceX" },
   TSLA: { id: "Q478214", title: "Tesla, Inc." },
 };
 
