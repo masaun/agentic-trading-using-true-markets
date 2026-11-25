@@ -65,8 +65,7 @@ export function sanitize(raw: any): TradeIntent {
   if (!side || !symbol || !Number.isFinite(amount) || amount <= 0) {
     return { action: "chat", reply: "I need a side (buy/sell), a ticker and a positive amount, e.g. “Buy $50 of AAPL”." };
   }
-  const chain = typeof raw.chain === "string" && /^[A-Za-z][A-Za-z0-9 _\-]{1,30}$/.test(raw.chain) ? raw.chain.trim().toLowerCase().replace(/[\s_]+/g, "-") : undefined;
-  return { action: "trade", side, symbol, amount, unit, chain };
+  return { action: "trade", side, symbol, amount, unit };
 }
 
 /** Offline fallback when NEAR_AI_API_KEY is not configured. */
@@ -80,14 +79,5 @@ export function parseHeuristic(prompt: string): TradeIntent {
     amount: Number((m[2] ?? m[3]).replace(/,/g, "")),
     unit: shares ? "shares" : "usd",
     symbol: m[4],
-    chain: parseChain(prompt),
   });
-}
-
-/** "... on Base Sepolia" / "on solana devnet" / "on chain polygon" -> canonical chain id (undefined if none named). */
-export function parseChain(prompt: string): string | undefined {
-  const m = prompt.match(/\b(?:on|via|using|in)\s+(?:the\s+)?(?:chain\s+)?(solana|ethereum|eth|base|arbitrum|optimism|polygon)(?:[\s_-]+(sepolia|devnet|amoy|testnet))?\b/i);
-  if (!m) return undefined;
-  const name = m[1].toLowerCase() === "eth" ? "ethereum" : m[1].toLowerCase();
-  return m[2] ? `${name}-${m[2].toLowerCase()}` : name;
 }

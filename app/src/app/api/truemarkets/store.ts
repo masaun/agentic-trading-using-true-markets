@@ -18,35 +18,72 @@ export interface OrderRecord {
   txs: { chain: string; hash: string; url: string }[];
 }
 
+/** A simulated deposit or withdrawal (live ones are on-chain and show up in Gateway balances). */
+export interface FundsRecord {
+  id: string;
+  at: string;
+  type: "deposit" | "withdraw";
+  /** USDC. */
+  amount: number;
+}
+
 export interface StoredUser {
   username: string;
   userId: string;
   externalRefId: string;
+  /** True Markets wallets of this user. */
   wallets: Wallet[];
+  /** Browser wallet (EIP-6963) that owns this account. Absent on username-only simulation accounts. */
+  externalWallet?: string;
   signer: SignerKeypair;
   createdAt: string;
   mock: boolean;
   orders: OrderRecord[];
+  funds?: FundsRecord[];
 }
 
 /**
- * Demo persistence: a JSON file under .data/ (git-ignored).
- * The signer private key lives here. In production keep it in a KMS/HSM.
+ * Demo persistence: JSON files under .data/ (git-ignored).
+ * Signer private keys live here. In production keep them in a KMS/HSM.
  */
-const FILE = path.join(process.cwd(), ".data", "users.json");
+export const DATA_DIR = path.join(process.cwd(), ".data");
+const USERS = path.join(DATA_DIR, "users.json");
+const PENDING_SIGNERS = path.join(DATA_DIR, "pending-signers.json");
 
-async function readAll(): Promise<Record<string, StoredUser>> {
+/** A missing file is empty. Any other failure throws, so that a bad read can never be written back over signer keys. */
+async function readJson<T>(file: string): Promise<Record<string, T>> {
   try {
-    return JSON.parse(await fs.readFile(FILE, "utf8"));
-  } catch {
-    return {};
+    return JSON.parse(await fs.readFile(file, "utf8"));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw e;
   }
 }
 
-async function writeAll(all: Record<string, StoredUser>) {
-  await fs.mkdir(path.dirname(FILE), { recursive: true });
-  await fs.writeFile(FILE, JSON.stringify(all, null, 2), { mode: 0o600 });
+/** Write to a temporary file, then rename, so readers never see a half-written file. */
+async function writeJson(file: string, value: unknown) {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  await fs.writeFile(tmp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  await fs.rename(tmp, file);
 }
+
+// globalThis so every route bundle shares one set of locks in dev.
+const g = globalThis as unknown as { __locks?: Map<string, Promise<unknown>> };
+const locks = (g.__locks ??= new Map());
+
+/** Runs `fn` after every earlier call with the same key has finished (single server process). */
+export function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (locks.get(key) ?? Promise.resolve()).then(fn, fn);
+  locks.set(key, run.catch(() => {}));
+  return run;
+}
+
+const readAll = () => readJson<StoredUser>(USERS);
+
+/** Wallet accounts are keyed apart from usernames (which cannot contain ":"), per mode. */
+const walletKey = (address: string, mock: boolean) => `wallet:${address.toLowerCase()}:${mock ? "sim" : "live"}`;
+const keyOf = (u: StoredUser) => (u.externalWallet ? walletKey(u.externalWallet, u.mock) : u.username.toLowerCase());
 
 export async function getUserByName(username: string) {
   return (await readAll())[username.toLowerCase()];
@@ -56,22 +93,56 @@ export async function getUserById(userId: string) {
   return Object.values(await readAll()).find((u) => u.userId === userId);
 }
 
+export async function getUserByWallet(address: string, mock: boolean) {
+  return (await readAll())[walletKey(address, mock)];
+}
+
+/** Read-modify-write of one user under the store lock. */
+async function updateUser(userId: string, fn: (u: StoredUser) => void) {
+  await withLock("users", async () => {
+    const all = await readAll();
+    const u = Object.values(all).find((x) => x.userId === userId);
+    if (!u) return;
+    fn(u);
+    await writeJson(USERS, all);
+  });
+}
+
 export async function saveUser(u: StoredUser) {
-  const all = await readAll();
-  all[u.username.toLowerCase()] = u;
-  await writeAll(all);
+  await withLock("users", async () => {
+    const all = await readAll();
+    all[keyOf(u)] = u;
+    await writeJson(USERS, all);
+  });
 }
 
 export async function addOrder(userId: string, rec: OrderRecord) {
-  const all = await readAll();
-  const u = Object.values(all).find((x) => x.userId === userId);
-  if (!u) return;
-  u.orders = [rec, ...(u.orders ?? [])].slice(0, 100);
-  await writeAll(all);
+  await updateUser(userId, (u) => { u.orders = [rec, ...(u.orders ?? [])].slice(0, 100); });
+}
+
+export async function addFunds(userId: string, rec: FundsRecord) {
+  await updateUser(userId, (u) => { u.funds = [rec, ...(u.funds ?? [])]; });
+}
+
+/**
+ * A signer key is saved before the Gateway user is created with it. If creation is interrupted, the retry reuses
+ * the same key: the Gateway keeps the first key it was given.
+ */
+export async function getPendingSigner(externalRefId: string) {
+  return (await readJson<SignerKeypair>(PENDING_SIGNERS))[externalRefId];
+}
+
+export async function setPendingSigner(externalRefId: string, signer: SignerKeypair | null) {
+  await withLock("pending-signers", async () => {
+    const all = await readJson<SignerKeypair>(PENDING_SIGNERS);
+    if (signer) all[externalRefId] = signer;
+    else delete all[externalRefId];
+    await writeJson(PENDING_SIGNERS, all);
+  });
 }
 
 /** Never send signer material to the browser. */
 export function publicUser(u: StoredUser) {
-  const { signer: _s, ...rest } = u;
+  const { signer: _s, funds: _f, ...rest } = u;
   return rest;
 }

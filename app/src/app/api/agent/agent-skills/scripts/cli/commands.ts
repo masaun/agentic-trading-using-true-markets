@@ -1,11 +1,12 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import { chainLabel, chainOption, chainsInText, resolveChain } from "@/app/api/truemarkets/chains";
 import * as tm from "@/app/api/truemarkets/client";
-import { chainMatches, explorerUrl, findTxHashes, normalizeChain } from "@/app/api/truemarkets/explorer";
+import { chainMatches, explorerUrl, findTxHashes } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
 import { addOrder, type StoredUser } from "@/app/api/truemarkets/store";
 import type { AgentEvent, TradeQuote, TradeResult } from "../../../types";
-import { savePending, takePending } from "../../../pending";
+import { saveDraft, savePending, takePending } from "../../../pending";
 import { numFlag, parseArgv, type Parsed } from "./parse";
 
 /** Everything a command may touch. Built per request; commands never see signer keys except through `tm`. */
@@ -16,8 +17,10 @@ export interface Ctx {
   prompt?: string;
   /** Remaining real (non dry-run) trades this run may execute. */
   tradesLeft: { n: number };
-  /** True when the internal LLM agent is the caller. It may never sign (see Command.humanOnly). */
+  /** True when the internal LLM agent is the caller. It may never sign (see Command.humanOnly) or pick a chain. */
   viaAgent?: boolean;
+  /** The user's answer when the Agent asked which chain to use. */
+  chosenChain?: string;
 }
 
 export interface CmdResult {
@@ -46,7 +49,7 @@ const ETF_HINT = new Set(["SPY", "QQQ", "VOO", "IWM", "GLD", "VTI", "DIA", "ARKK
 const TERMINAL = ["complete", "canceled", "failed"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SYMBOL = /^[A-Za-z0-9.\-]{1,12}$/;
-const CHAIN = /^[A-Za-z][A-Za-z0-9 _\-]{1,30}$/;
+const CHAIN = /^(?:\d{1,10}|[A-Za-z][A-Za-z0-9 _\-]{1,30})$/;
 
 function symbolArg(s: string | undefined): string {
   if (!s || !SYMBOL.test(s)) throw new Error("A ticker symbol is required (letters/digits, e.g. AAPL)");
@@ -62,7 +65,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     emit({ type: "step", id, label, status, detail });
 
   const side = p.positionals[0];
-  if (side !== "buy" && side !== "sell") return fail("Usage: trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME] [--dry-run]");
+  if (side !== "buy" && side !== "sell") return fail("Usage: trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME|ID] [--dry-run]");
   const symbol = symbolArg(p.positionals[1]);
   const usd = numFlag(p, "usd");
   const shares = numFlag(p, "shares");
@@ -70,8 +73,13 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   const unit = usd !== undefined ? "usd" : "shares";
   const amount = (usd ?? shares)!;
   const chainFlag = p.flags.chain;
-  if (chainFlag !== undefined && (typeof chainFlag !== "string" || !CHAIN.test(chainFlag))) return fail("--chain needs a chain name, e.g. --chain base or --chain base-sepolia");
-  const chain = typeof chainFlag === "string" ? normalizeChain(chainFlag) : undefined;
+  if (chainFlag !== undefined && (typeof chainFlag !== "string" || !CHAIN.test(chainFlag))) return fail("--chain needs a chain name or chain ID, e.g. --chain base or --chain 84532");
+  // In the chat the chain must come from the user (prompt or answer), so a --chain the LLM picked is ignored.
+  const userChain = (listed: string[]) => {
+    const named = chainsInText(ctx.prompt ?? "", listed);
+    return ctx.chosenChain ?? (named.length === 1 ? named[0] : undefined);
+  };
+  let chain = ctx.viaAgent ? userChain([]) : typeof chainFlag === "string" ? resolveChain(chainFlag) : undefined;
   const dry = p.flags["dry-run"] === true;
   emit({ type: "symbol", symbol });
 
@@ -89,8 +97,26 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     const assets = await tm.listAssets();
     const listings = assets.filter((a) => a.symbol.toUpperCase() === symbol);
     if (!listings.length) throw new Error(`${symbol} is not tradable on the Gateway. Examples: ${assets.slice(0, 6).map((a) => a.symbol).join(", ")}`);
-    // Requested chain -> exact listing on that chain. No chain -> first listing (alternatives are shown).
-    const asset = chain ? listings.find((a) => chainMatches(a.chain, chain)) : listings[0];
+    // Some catalog entries carry no chain.
+    const listedChains = [...new Set(listings.map((a) => a.chain).filter(Boolean))];
+    // Read the prompt again: the catalog may use chain names the app does not know in advance.
+    if (ctx.viaAgent) chain = userChain(listedChains);
+    // Requested chain -> exact listing on that chain. No chain -> ask in the chat; first listing elsewhere.
+    const asset = chain ? listings.find((a) => a.chain && chainMatches(a.chain, chain!)) : listings[0];
+
+    if (ctx.viaAgent && !dry && listedChains.length && (!chain || !asset)) {
+      const what = `${side} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`;
+      step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed on: ${listedChains.join(", ")}`);
+      step("chain", "Asking you which chain to use", "done", chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
+      saveDraft(user.userId, { side, symbol, amount, unit, prompt: ctx.prompt ?? "", chains: listedChains });
+      emit({ type: "chains", options: listedChains.map(chainOption) });
+      const missing = chain ? `${symbol} is not available on ${chainLabel(chain)}. ` : "";
+      return {
+        ok: true,
+        data: { awaitingChain: true, symbol, side, chains: listedChains },
+        text: `${missing}Which chain should I use to ${what}? Pick one below, or reply with a chain name or chain ID. Nothing has been ordered yet.`,
+      };
+    }
     if (!asset) {
       throw new Error(`${symbol} is not available on "${chain}". Available chains for ${symbol}: ${listings.map((a) => a.chain).join(", ")}`);
     }
@@ -273,9 +299,9 @@ const skill: Command["run"] = async (p) => {
 export const COMMANDS: Command[] = [
   {
     name: "trade", mutating: true, bool: ["dry-run"],
-    summary: "Read, check and QUOTE a market order for a stock/ETF (default: first listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
-    usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME] [--dry-run]",
-    examples: ["trade buy AAPL --usd 50", "trade buy AAPL --usd 50 --chain base-sepolia", "trade sell SPY --shares 2", "trade buy NVDA --usd 25 --dry-run"],
+    summary: "Read, check and QUOTE a market order for a stock/ETF. With no chain, the chat asks the user (other callers: first listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
+    usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME|ID] [--dry-run]",
+    examples: ["trade buy AAPL --usd 50", "trade buy AAPL --usd 50 --chain base-sepolia", "trade buy AAPL --usd 50 --chain 84532", "trade sell SPY --shares 2", "trade buy NVDA --usd 25 --dry-run"],
     run: trade,
   },
   {

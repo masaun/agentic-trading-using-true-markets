@@ -2,7 +2,7 @@
 
 An agentic trading app for the True Markets *Call for Builders*: chat with an AI agent to buy or sell stocks and ETFs through the [True Markets Gateway](https://docs.truemarkets.co/gateway). Intent parsing runs confidentially on [NEAR AI Cloud](https://docs.near.ai).
 
-**Flow:** create account → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, catalog, chain selection e.g. "on Base Sepolia") → **3 Quote** (Gateway quote shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (sign, execute, on-chain settlement) → result table with transaction hash and block-explorer URL (mainnet or testnet, e.g. Base → Basescan, Base Sepolia → sepolia.basescan.org). Each step is shown live in the chat.
+**Flow:** connect a wallet and sign in → create the True Markets wallet → deposit funds → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base Sepolia" or "on chain ID 84532", the Agent asks which one) → **3 Quote** (Gateway quote shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (sign, execute, on-chain settlement) → result table with transaction hash and block-explorer URL (mainnet or testnet, e.g. Base → Basescan, Base Sepolia → sepolia.basescan.org). Each step is shown live in the chat.
 
 ## Architecture
 
@@ -18,10 +18,10 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /prices, /tickers, /quotes, /news, /profile, /markets"]
+    R["Route handlers<br/>/api/auth, /account, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /prices, /tickers, /quotes, /news, /profile, /markets"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
-    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain, balances, account, assets, price, orders, order"]
-    T["True Markets client<br/>signing.ts, client.ts, explorer.ts, mock.ts"]
+    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, assets, price, orders, order"]
+    T["True Markets client<br/>signing.ts, client.ts, chains.ts, explorer.ts, mock.ts"]
     U[("User store<br/>.data/users.json")]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
@@ -38,15 +38,15 @@ flowchart LR
   R -- /quotes --> M
   R -- /news --> Y["Yahoo Finance RSS<br/>headlines per ticker"]
   R -- /profile --> W["Wikipedia + Wikidata<br/>company summaries and facts"]
-  A -. live steps .-> UI
+  A -. "live steps, which chain?" .-> UI
 ```
 
 | Layer | Role |
 | --- | --- |
-| Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
+| Browser (Next.js UI) | Menu, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
+| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
-| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
 | True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, explorer lookup, offline simulator |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
@@ -59,7 +59,9 @@ True Markets is the trading and market-data platform behind the app. The [Gatewa
 | App feature | True Markets API | Endpoints | Access | Simulation mode |
 | --- | --- | --- | --- | --- |
 | API sign-in | Auth | `POST /v1/auth/api-key/token` | Organization API key | Not called |
-| Create account (**Connect Wallet**) | Account | `POST /v1/account/organizations/{org}/users` | Org token | Simulated account and wallets |
+| Create the True Markets wallet (after **Connect Wallet**) | Account | `GET` and `POST /v1/account/organizations/{org}/users` | Org token | Simulated account and wallets |
+| **Deposit funds** | Gateway | `GET /v1/gateway/assets`; the deposit itself is an on-chain transfer sent by the browser wallet | Public | Simulated USDC; no transaction |
+| **Withdraw** | Gateway | `GET /v1/gateway/balances`, `POST /v1/gateway/transfers`, `POST /v1/gateway/transfers/{id}/execute`, `GET /v1/gateway/transfers/{id}` | Org token; execution also needs the user's signature | Simulated; fake tx hash |
 | Asset list, logos, token supply | Gateway | `GET /v1/gateway/assets` | Public | Live for names, logos and supply; the tradable list is simulated |
 | Quote (step 3) | Gateway | `POST /v1/gateway/orders` | Org token, on behalf of the user | Simulated quote |
 | Sign and settle (steps 4-5) | Gateway | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, `GET /v1/gateway/organizations/{org}/transactions` | Org token; execution also needs the user's signature | Simulated fill and fake tx hash |
@@ -68,6 +70,26 @@ True Markets is the trading and market-data platform behind the app. The [Gatewa
 | Ticker tape, asset picker, Discover, latest quotes | Market Data | `GET /v1/defi/market/prices/history/batch` | Public | Live |
 
 *Simulation mode* applies when `TM_MOCK=1` or any of `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` is empty. The Gateway order and transaction response schemas are only partly documented, so verify them against live responses. See [app/README.md](app/README.md#how-true-markets-is-used) for authentication, signing and the code behind each endpoint.
+
+## Choosing a chain
+
+Every buy or sell in the chat runs on a chain you chose:
+
+| You type | The Agent |
+| --- | --- |
+| `Buy $50 of AAPL on Base` or `… on chain ID 8453` | Quotes on that chain |
+| `Buy $50 of AAPL` | Asks which chain and shows a button for each chain that lists the ticker. Click one, or reply with a name (`Base`) or chain ID (`8453`) |
+| Two chains, or one that does not list the ticker | Asks again with the chains that do |
+
+Nothing is ordered until you answer, and the quote still needs **Sign**. See [app/README.md](app/README.md#chain-selection) for how it works.
+
+## Wallets, deposits & withdrawals
+
+1. **Connect Wallet** lists the browser wallets that announce themselves through [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963). The chosen wallet signs a [Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361) message; no transaction is sent.
+2. **Create True Markets wallet** creates a Gateway user with a Solana and an EVM wallet, linked to that address.
+3. **Deposit funds** sends a stablecoin or native ETH from the browser wallet to the True Markets EVM wallet. **Withdraw** sends a balance back to the browser wallet, after a review step.
+
+See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for details and limits.
 
 ## Layout
 
@@ -133,23 +155,24 @@ For production, consider serving logos through your own server and using license
 
 ## Supported chains & block explorers
 
-| Chain | Family | Network | Matched chain names | Block explorer |
-|---|---|---|---|---|
-| Ethereum | EVM | Mainnet | `ethereum`, `evm` | [etherscan.io](https://etherscan.io) |
-| Ethereum | EVM | Testnet (Sepolia) | `ethereum-sepolia`, `sepolia` | [sepolia.etherscan.io](https://sepolia.etherscan.io) |
-| Base | EVM | Mainnet | `base` | [basescan.org](https://basescan.org) |
-| Base | EVM | Testnet (Base Sepolia) | `base-sepolia` | [sepolia.basescan.org](https://sepolia.basescan.org) |
-| Arbitrum | EVM | Mainnet | `arbitrum` | [arbiscan.io](https://arbiscan.io) |
-| Arbitrum | EVM | Testnet (Arbitrum Sepolia) | `arbitrum-sepolia` | [sepolia.arbiscan.io](https://sepolia.arbiscan.io) |
-| Optimism | EVM | Mainnet | `optimism` | [optimistic.etherscan.io](https://optimistic.etherscan.io) |
-| Optimism | EVM | Testnet (OP Sepolia) | `optimism-sepolia` | [sepolia-optimism.etherscan.io](https://sepolia-optimism.etherscan.io) |
-| Polygon | EVM | Mainnet | `polygon` | [polygonscan.com](https://polygonscan.com) |
-| Polygon | EVM | Testnet (Amoy) | `polygon-amoy`, `amoy` | [amoy.polygonscan.com](https://amoy.polygonscan.com) |
-| Solana | Solana | Mainnet | `solana` | [solscan.io](https://solscan.io) |
-| Solana | Solana | Devnet | `solana-devnet`, `devnet` | solscan.io `?cluster=devnet` |
-| Solana | Solana | Testnet | `solana-testnet` | solscan.io `?cluster=testnet` |
+| Chain | Family | Network | Chain ID | Matched chain names | Block explorer |
+|---|---|---|---|---|---|
+| Ethereum | EVM | Mainnet | 1 | `ethereum`, `evm` | [etherscan.io](https://etherscan.io) |
+| Ethereum | EVM | Testnet (Sepolia) | 11155111 | `ethereum-sepolia`, `sepolia` | [sepolia.etherscan.io](https://sepolia.etherscan.io) |
+| Base | EVM | Mainnet | 8453 | `base` | [basescan.org](https://basescan.org) |
+| Base | EVM | Testnet (Base Sepolia) | 84532 | `base-sepolia` | [sepolia.basescan.org](https://sepolia.basescan.org) |
+| Arbitrum | EVM | Mainnet | 42161 | `arbitrum` | [arbiscan.io](https://arbiscan.io) |
+| Arbitrum | EVM | Testnet (Arbitrum Sepolia) | 421614 | `arbitrum-sepolia` | [sepolia.arbiscan.io](https://sepolia.arbiscan.io) |
+| Optimism | EVM | Mainnet | 10 | `optimism` | [optimistic.etherscan.io](https://optimistic.etherscan.io) |
+| Optimism | EVM | Testnet (OP Sepolia) | 11155420 | `optimism-sepolia` | [sepolia-optimism.etherscan.io](https://sepolia-optimism.etherscan.io) |
+| Polygon | EVM | Mainnet | 137 | `polygon` | [polygonscan.com](https://polygonscan.com) |
+| Polygon | EVM | Testnet (Amoy) | 80002 | `polygon-amoy`, `amoy` | [amoy.polygonscan.com](https://amoy.polygonscan.com) |
+| Robinhood Chain | EVM | Mainnet | 4663 | `robinhood` | [robinhoodchain.blockscout.com](https://robinhoodchain.blockscout.com) |
+| Solana | Solana | Mainnet | — | `solana` | [solscan.io](https://solscan.io) |
+| Solana | Solana | Devnet | — | `solana-devnet`, `devnet` | solscan.io `?cluster=devnet` |
+| Solana | Solana | Testnet | — | `solana-testnet` | solscan.io `?cluster=testnet` |
 
-Names are matched case-insensitively (testnets first); `_` works in place of `-`. Unknown chains fall back to Etherscan (`0x…` hashes) or Solscan. Each user gets a Solana and an EVM wallet.
+In a prompt, give a chain by name (`on Base Sepolia`) or, for EVM chains, by chain ID (`on chain ID 84532`). Names are matched case-insensitively (testnets first); `_` works in place of `-`. Unknown chains fall back to Etherscan (`0x…` hashes) or Solscan. Each user gets a Solana and an EVM wallet.
 
 ## Quick start
 

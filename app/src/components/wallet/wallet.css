@@ -1,0 +1,49 @@
+.wallet-modal { max-height: 90vh; overflow-y: auto; width: min(460px, 92vw); }
+.wallet-modal .asset-title h2 { padding: 0 36px; }
+.wallet-modal .close { right: -8px; top: -4px; }
+.wallet-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.wallet-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel2); text-align: left; cursor: pointer; }
+.wallet-row:hover:not(:disabled) { border-color: var(--accent); }
+.wallet-row:disabled { cursor: wait; opacity: .7; }
+.wallet-row img { border-radius: 8px; }
+.wallet-row .asset-id { flex: 1; }
+.wallet-letter { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 8px; background: var(--panel); font-weight: 700; }
+.funds-form { display: flex; flex-direction: column; gap: 12px; }
+.funds-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.funds-form .input { color: var(--text); font-size: 14px; }
+.funds-amount { display: flex; gap: 8px; }
+.funds-route { margin: 0; font-size: 12px; }
+.funds-route dt { color: var(--muted); }
+.funds-route dd { margin: 0 0 6px; }
+.funds-form .btn.ghost:disabled, .funds-form .btn:disabled { cursor: not-allowed; }
+.funds-actions { display: flex; gap: 8px; }
+
+/* Account menu: a popover with a caret under the connected wallet button. */
+.account { position: relative; }
+.account.open::after { content: ""; position: absolute; z-index: 9; left: 50%; top: calc(100% + 5px); width: 12px; height: 12px; transform: translateX(-50%) rotate(45deg); background: var(--panel); border: 1px solid var(--line); border-right: 0; border-bottom: 0; }
+.account-menu { position: absolute; z-index: 8; right: -8px; top: calc(100% + 10px); width: min(360px, calc(100vw - 20px)); max-height: calc(100vh - 66px); overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 12px 36px #00000038, 0 2px 8px #0000001f; font-size: 13px; }
+.account-menu > * { flex-shrink: 0; }
+.icon { flex: none; width: 20px; height: 20px; }
+.wallet-cards { display: flex; flex-direction: column; gap: 4px; }
+.wallet-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--panel2); }
+.card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.card-summary { min-width: 0; }
+.card-title { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; color: var(--muted); font-size: 13px; }
+.card-address { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: 11px ui-monospace, Menlo, monospace; cursor: pointer; }
+.card-address .icon { width: 12px; height: 12px; }
+.card-address:hover { background: var(--panel); color: var(--text); }
+.card-equity { font-size: 22px; font-weight: 600; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.skeleton { width: 110px; height: 22px; margin: 6px 0 5px; border-radius: 99px; background: var(--line); animation: pulse 1.2s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+.card-actions { display: flex; gap: 6px; }
+.card-action { width: 40px; height: 40px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 11px; background: color-mix(in srgb, var(--text) 5%, var(--panel2)); cursor: pointer; }
+.card-action:hover { border-color: var(--accent); color: var(--accent); }
+.balances { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.balances li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 6px 0 0; }
+.balance-amount { display: flex; flex-direction: column; align-items: flex-end; text-align: right; overflow-wrap: anywhere; }
+.menu-note { padding: 0 4px; }
+.menu-rows { display: flex; flex-direction: column; }
+.menu-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border: 0; border-radius: 10px; background: none; font-size: 15px; text-align: left; cursor: pointer; }
+.menu-row:hover { background: var(--panel2); }
+.menu-row.danger { color: var(--bad); }

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
+import { WalletProvider } from "@/components/wallet/WalletContext";
 import "./globals.css";
+import "@/components/wallet/wallet.css";
 
 export const metadata: Metadata = {
   title: "Agentic Trading · True Markets",
@@ -9,7 +11,9 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <WalletProvider>{children}</WalletProvider>
+      </body>
     </html>
   );
 }

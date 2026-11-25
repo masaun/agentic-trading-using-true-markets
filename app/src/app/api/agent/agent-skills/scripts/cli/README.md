@@ -20,16 +20,19 @@ Because every path ends in [commands.ts](commands.ts), guardrails (`MAX_ORDER_US
 ## Use
 
 ```bash
-npm run dev                       # in app/app
-npm run cli -- signup alice       # or: login alice
+npm run dev                       # in app
+npm run cli -- signup alice       # or: login alice (Simulation mode only)
 npm run cli -- price AAPL --days 30
 npm run cli -- trade buy AAPL --usd 50 --dry-run
-npm run cli -- trade buy AAPL --usd 50 --chain base-sepolia   # pick the chain
+npm run cli -- trade buy AAPL --usd 50 --chain base-sepolia   # pick the chain by name
+npm run cli -- trade buy AAPL --usd 50 --chain 84532          # or by chain ID
 npm run cli -- trade buy AAPL --usd 50 --json     # returns a quote id; nothing executes yet
 npm run cli -- confirm <quote-id>                    # you sign + settle (or add --cancel)
 ```
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
+
+Without `--chain`, the terminal and HTTP callers use the first listing. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
 
 ## True Markets APIs behind each command
 
@@ -37,7 +40,7 @@ npm run cli -- confirm <quote-id>                    # you sign + settle (or add
 
 | Command | True Markets calls | Simulation mode |
 | --- | --- | --- |
-| `signup` (`tmcli.mjs` only) | `POST /v1/account/organizations/{org}/users` | Simulated account |
+| `signup` (`tmcli.mjs` only) | None: refused with live credentials (sign in with a wallet in the web app and set `TMCLI_COOKIE`) | Simulated account |
 | `login` (`tmcli.mjs` only) | None (reconnects an account stored on the server) | Same |
 | `trade` | `GET /v1/gateway/assets`, then `POST /v1/gateway/orders` for the quote (`--dry-run` stops after the first) | Simulated assets and quote |
 | `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found (`--cancel` calls none) | Simulated fill and fake tx hash |

@@ -21,6 +21,9 @@ button, input { font: inherit; color: inherit; }
 .topbar h1 { font-size: 16px; margin: 0; white-space: nowrap; }
 .topbar .pill, .topbar .btn { white-space: nowrap; }
 @media (max-width: 760px) { .topbar h1 .muted { display: none; } }
+/* Narrow screens keep the wallet button in view; Deposit funds stays in its menu and on Portfolio. */
+@media (max-width: 760px) { .topbar .topbar-deposit { display: none; } }
+@media (max-width: 560px) { .topbar h1 { display: none; } .topbar { padding: 0 10px; } }
 .tape { flex: 1; min-width: 0; overflow: clip; mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
 .tape-track { display: flex; width: max-content; will-change: transform; }
 .tape-item { display: flex; align-items: center; gap: 7px; margin-right: 6px; padding: 5px 10px; border: 0; border-radius: 8px; background: none; font-size: 13px; white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
@@ -39,6 +42,7 @@ button, input { font: inherit; color: inherit; }
 .btn { background: var(--accent); border: 0; color: #fff; padding: 8px 16px; border-radius: 8px; cursor: pointer; font-weight: 600; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.ghost { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }
+.btn-icon { vertical-align: -3px; margin-right: 6px; border-radius: 4px; }
 .input { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; width: 100%; outline: none; }
 .input:focus { border-color: var(--accent); }
 .chart-head { display: flex; align-items: center; gap: 14px; }
@@ -126,7 +130,6 @@ a { color: var(--accent); }
 .tabs { display: flex; gap: 6px; }
 .tabs button { flex: 1; }
 .err { color: var(--bad); font-size: 13px; }
-.menu { position: absolute; right: 20px; top: 52px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; width: 340px; z-index: 5; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .addr { font-family: ui-monospace, Menlo, monospace; word-break: break-all; font-size: 12px; }
 @media (max-width: 900px) {
   .main { grid-template-columns: 1fr; grid-template-rows: 300px 1fr; }

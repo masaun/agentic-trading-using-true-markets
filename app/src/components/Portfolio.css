@@ -2,6 +2,7 @@
 .portfolio { --kind-cash: #3987e5; --kind-stock: #199e70; --kind-etf: #c98500; --kind-other: var(--muted); max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
 @media (prefers-color-scheme: light) { .portfolio { --kind-cash: #2a78d6; --kind-stock: #1baa7a; --kind-etf: #eda100; } }
 .portfolio h2 { margin: 0; font-size: 26px; }
+.pf-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .portfolio h3 { margin: 0; font-size: 18px; }
 .pf-top { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
 .pf-top > section { display: flex; flex-direction: column; gap: 8px; }

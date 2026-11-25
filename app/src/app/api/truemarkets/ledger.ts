@@ -1,6 +1,6 @@
 /** Simulation mode keeps no balances, so they are derived from the account's order history. */
 import { marketData } from "./market";
-import type { OrderRecord } from "./store";
+import type { FundsRecord, OrderRecord, StoredUser } from "./store";
 
 export const START_CASH = 10_000;
 export const DAY = 86_400;
@@ -16,8 +16,15 @@ export interface Position {
   lots: { qty: number; price: number }[];
 }
 
-/** One counted order: signed changes to a holding and to cash. */
-export interface Fill { time: number; symbol: string; qty: number; cash: number }
+/** One counted order, deposit or withdrawal: signed changes to a holding and to cash. */
+export interface Fill {
+  time: number;
+  symbol: string;
+  qty: number;
+  cash: number;
+  /** Cash moved in or out of the account (not profit or loss). */
+  flow?: number;
+}
 
 export const quantity = (p: Position) => p.lots.reduce((sum, l) => sum + l.qty, 0);
 
@@ -38,15 +45,21 @@ export async function priceSeries(symbols: string[]) {
   return new Map(unique.flatMap((s, i): [string, Close[]][] => (all[i] ? [[s, all[i]!.data]] : [])));
 }
 
-/** Replays completed orders, filling each at that day's close. An order that spends more cash than is left, sells
- *  more than is held, or has no price is skipped and counted. */
-export function replay(orders: OrderRecord[], series: Map<string, Close[]>) {
+/** Replays deposits, withdrawals and completed orders in time order, filling each order at that day's close. An
+ *  order that spends more cash than is left, sells more than is held, or has no price is skipped and counted. */
+export function replay(orders: OrderRecord[], series: Map<string, Close[]>, funds: FundsRecord[] = []) {
   let cash = START_CASH;
   let realized = 0;
   let skipped = 0;
   const positions = new Map<string, Position>();
   const fills: Fill[] = [];
-  for (const o of [...orders].sort((a, b) => a.at.localeCompare(b.at))) {
+  for (const o of [...orders, ...funds].sort((a, b) => a.at.localeCompare(b.at))) {
+    if ("type" in o) {
+      const flow = o.type === "deposit" ? o.amount : -o.amount;
+      cash += flow;
+      fills.push({ time: Math.floor(Date.parse(o.at) / 1000), symbol: "", qty: 0, cash: flow, flow });
+      continue;
+    }
     if (o.status !== "complete") continue;
     const closes = series.get(o.symbol);
     const usd = o.amount.match(/^\$([\d.]+)$/)?.[1];
@@ -85,11 +98,13 @@ export function replay(orders: OrderRecord[], series: Map<string, Close[]>) {
 }
 
 /** Same shape as the Gateway's balances response. */
-export async function simulatedBalances(orders: OrderRecord[]) {
-  const { cash, positions } = replay(orders, await priceSeries(orders.map((o) => o.symbol)));
+export async function simulatedBalances(user: StoredUser) {
+  const orders = user.orders ?? [];
+  const { cash, positions } = replay(orders, await priceSeries(orders.map((o) => o.symbol)), user.funds);
   return {
     data: [
-      { symbol: "USDC", chain: "solana", available: cash.toFixed(2) },
+      // Rounded down, so the amount shown can always be withdrawn.
+      { symbol: "USDC", chain: "solana", available: (Math.floor(cash * 100 + 1e-6) / 100).toFixed(2) },
       ...positions.map((p) => ({ symbol: p.symbol, chain: p.chain, available: quantity(p).toFixed(6) })),
     ],
   };
