@@ -16,7 +16,7 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /prices"]
+    R["Route handlers<br/>/api/account, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /prices, /tickers, /quotes, /news, /profile, /markets"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain, balances, account, assets, price, orders, order"]
     T["True Markets client<br/>signing.ts, client.ts, explorer.ts, mock.ts"]
@@ -24,7 +24,7 @@ flowchart LR
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
   G["True Markets Gateway API<br/>api.truemarkets.co (orders, execution)"]
-  M["True Markets Market Data API<br/>candles for the price chart"]
+  M["True Markets Market Data API<br/>candles for the price chart (1h to 1 year)"]
   UI -- HTTP --> R --> A
   A -- intent --> N
   A -- command --> K --> T -- HTTPS --> G
@@ -32,25 +32,29 @@ flowchart LR
   R -- /agent/agent-skills --> K
   R --- U
   R -- /prices --> M
+  R -- /tickers --> T
+  R -- /quotes --> M
+  R -- /news --> Y["Yahoo Finance RSS<br/>headlines per ticker"]
+  R -- /profile --> W["Wikipedia + Wikidata<br/>company summaries and facts"]
   A -. live steps .-> UI
 ```
 
 | Layer | Role |
 | --- | --- |
 | Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/agent/agent-skills`, `/api/orders`, `/api/prices`) and a server-side user store |
+| Next.js server | Route handlers (`/api/account`, `/api/agent` NDJSON stream, `/api/agent/agent-skills`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
 | True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, explorer lookup, offline simulator |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
-| True Markets Market Data API | Public daily candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart; no API key |
+| True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
 
 ## Features
 
 | Area | What it does |
 | --- | --- |
-| Layout | Left menu bar (Trade / Portfolio / History) · price chart on the left · chat on the right · **Connect Wallet** top right |
+| Layout | Left menu bar (Trade / Discover / Portfolio / History) · price chart on the left · chat on the right · **Connect Wallet** top right |
 | Account | A new user creates a Gateway account (`POST /v1/account/organizations/{org}/users`). The Gateway provisions a Solana + EVM wallet. A per-user P-256 signer key is generated server-side |
 | Trading | Prompts such as `Buy $50 of AAPL` or `Sell 2 shares of SPY` are sent to the internal agent (`src/app/api/agent`), which runs the `trade` CLI command up to a **quote**; the user then clicks **Sign** or **Cancel** in the chat before anything executes. Name a chain in the prompt (`Buy $20 of SPY on Base Sepolia`) and the agent passes `--chain base-sepolia`; the order is placed on that chain's listing and the result links to that chain's explorer. Without a chain the first listing is used. See "Supported chains & block explorers" |
 | Agent skill + CLI | The agent learns the platform from `agent-skills/SKILL.md` and acts through `tmcli` (`trade`, `balances`, `account`, `assets`, `price`, `orders`, `order`). Read-only questions like “How is TSLA doing?” or “What is my balance?” work too |
@@ -61,6 +65,58 @@ flowchart LR
 
 ### About "Connect Wallet"
 Gateway wallets are created and held by True Markets per user, and orders are authorised by the user's signer key, so no browser-extension wallet is required. The button creates a new account or reconnects an existing one, and shows the user's Solana/EVM wallet addresses.
+
+## Logos, news & asset details
+
+Clicking the asset (top left of the chart) opens **Select Asset**: every Stock and ETF with logo, name, price and daily change, searchable by ticker or name. The selected asset's label carries a **Stock** or **ETF** tag; the catalog has no ETF flag, so funds are recognised by name (in `catalog.ts`, shared with Discover). The news panel and the **About** card follow the selected ticker (side by side below the chart, news on the left; they stack when the pane is narrow). Logos, news and company details are fetched from live sources, in Simulation mode too; none of them is mocked. ETF summaries are built into the app.
+
+**Logos.** True Markets supplies the image links; third parties host the image files.
+
+1. [catalog.ts](src/app/api/truemarkets/catalog.ts) reads the asset catalog (`GET /v1/gateway/assets`, no API key), keeps Stocks and ETFs (one entry per symbol across chains) and picks a name and `icon` URL for each. [`/api/tickers`](src/app/api/tickers/route.ts) returns them.
+2. In Simulation mode the simulator only knows plain tickers (`AAPL`), so the first valid name and icon among the catalog listings `AAPL`, `AAPLC`, `AAPLX` and `AAPLON` are used. Token addresses are shown only with credentials.
+3. [AssetLogo.tsx](src/components/AssetLogo.tsx) loads each image in the browser from that URL.
+
+**News.** True Markets has no news API that we found, so headlines come from the public Yahoo Finance RSS feed.
+
+1. [NewsPanel.tsx](src/components/NewsPanel.tsx) calls [`/api/news?symbol=AAPL`](src/app/api/news/route.ts) when a ticker is selected. Tokenized listings such as `AAPLX` are looked up by the underlying ticker.
+2. [yahoo.ts](src/app/api/news/yahoo.ts) fetches `https://feeds.finance.yahoo.com/rss/2.0/headline?s=AAPL` server-side, puts stories naming the ticker or company first and keeps up to 12. Some may be general market stories.
+3. Each headline shows the title, summary, article domain and age, and opens in a new tab.
+
+**Ticker tape.** The header scrolls the logo, price and daily change of every selectable asset ([TickerTape.tsx](src/components/TickerTape.tsx)). Click one to open it. It pauses on hover or keyboard focus, and does not scroll by itself when the system asks for reduced motion. Only a window of the list is rendered; prices are fetched just ahead of it from `/api/quotes` and refreshed every minute. Tickers without a price are skipped.
+
+**Asset details.** [`/api/profile?symbol=AAPL`](src/app/api/profile/route.ts) returns a short description and key facts, from the first of these that has them:
+
+1. [etfs.ts](src/app/api/profile/etfs.ts): built-in summaries for SPY, QQQ, VOO, IWM and GLD (issuer, what it tracks, launch year).
+2. [wikimedia.ts](src/app/api/profile/wikimedia.ts): the Wikipedia summary, plus CEO, founding year, headquarters, industry and website from Wikidata. Facts are community-maintained and may lag. Tickers other than AAPL, AMZN, GOOGL, META, MSFT, NVDA and TSLA are looked up through the Wikidata query service, which rate-limits heavily.
+3. The True Markets listing's own description, which describes the token more than the company. Without any of these the card says no description is available.
+
+| Data | Source | Called by | What the source receives | App cache | If unavailable |
+|---|---|---|---|---|---|
+| Logo links and names | True Markets asset catalog (`api.truemarkets.co`) | Next.js server | A request for the asset list | 10 minutes | Simulation mode: tickers without name and logo. With credentials: the list does not load |
+| Logo images | Hosts named in the catalog, such as `coin-images.coingecko.com` and `api.elbstream.com` | Browser | The image request and the user's IP address (referrer suppressed) | None (browser HTTP cache only) | Letter badge |
+| News headlines | Yahoo Finance RSS (`feeds.finance.yahoo.com`) | Next.js server | The ticker, the server's IP address and a generic app name | 5 minutes per ticker | "News is unavailable right now." |
+| Company descriptions and facts | Wikipedia (CC BY-SA 4.0) and Wikidata | Next.js server | The ticker or article id, the server's IP address and a generic app name | 24 hours (1 to 5 minutes after a failure) | Facts are omitted, or the listing description is shown |
+
+For production, consider serving logos through your own server and using licensed news and company-data providers. Review Yahoo's terms before any production or commercial use.
+
+## Discover page
+
+**Discover** in the left menu lists every Stock and ETF, like a market directory: search by name, ticker or contract address, filter by Favorites / All / Stocks / ETFs, sort by name, price, daily change or token value, and page through 10, 25 or 50 rows. Selecting a row opens that ticker on **Trade**. Favorites are saved in the browser.
+
+[Discover.tsx](src/components/Discover.tsx) calls [`/api/markets`](src/app/api/markets/route.ts), which joins the asset catalog with one week of daily closes from the Market Data API (`/v1/defi/market/prices/history/batch`, no key) in [markets.ts](src/app/api/truemarkets/markets.ts) and caches the result for one minute.
+
+- **Price** and **Daily Change** are the latest daily close and its change from the previous one. Tickers without a series show a dash and sort last.
+- **Token Value** is the priced token listing's circulating supply × price. It is not the company's market capitalisation.
+- **ETFs** are identified by listing name, because the catalog has no ETF flag, so a few may be listed as stocks.
+
+## Portfolio page
+
+**Portfolio** in the left menu shows the account's value, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and two tabs: **Balances** (quantity, price, daily change, value, allocation; **Hide Dust** hides holdings under $1) and **Order History**. Selecting a stock or ETF row opens it on **Trade**.
+
+[Portfolio.tsx](src/components/Portfolio.tsx) calls [`/api/portfolio`](src/app/api/portfolio/route.ts), built by [portfolio.ts](src/app/api/truemarkets/portfolio.ts):
+
+- **With credentials**, balances, valuations and profit and loss come from the Gateway (`GET /v1/gateway/portfolio`). The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a faked Gateway response.
+- **In Simulation mode**, [ledger.ts](src/app/api/truemarkets/ledger.ts) derives everything from the order history: $10,000 of starting cash, each order filled at that day's close, FIFO cost basis. Orders that sell more than is held or spend more than the cash left are not counted, and the page says how many. The agent's `balances` command reads the same figures. Only the latest 100 orders are stored, so older ones drop out.
 
 ## Run
 
@@ -78,11 +134,11 @@ npm run dev                  # http://localhost:3000
 
 | Path | Role |
 | --- | --- |
-| `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, Chat, ConnectButton, ResultTable, Panels |
-| `app/api/*/route.ts` | HTTP routes: `account`, `agent` (NDJSON stream), `orders`, `portfolio`, `prices` |
+| `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, Discover, Portfolio, TickerTape, AssetPicker, AssetInfo, AssetLogo, NewsPanel, Chat, ConnectButton, ResultTable, Panels |
+| `app/api/*/route.ts` | HTTP routes: `account`, `agent` (NDJSON stream), `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `news`, `profile`, `markets` |
 | `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `types.ts` |
 | `app/api/agent/agent-skills/` | [Agent Skill](https://agentskills.io): `SKILL.md`, `references/`, `route.ts` (`/api/agent/agent-skills`), `scripts/cli/` (`commands.ts`, `parse.ts`, `tmcli.mjs`) |
-| `app/api/truemarkets/` (library, no route) | `client.ts`, `signing.ts` (ES256 token, P-256 payload stamps), `explorer.ts`, `store.ts`, `mock.ts` |
+| `app/api/truemarkets/` (library, no route) | `client.ts`, `catalog.ts` (Stock/ETF names and logos), `market.ts`, `markets.ts` (Discover page data), `portfolio.ts` (Portfolio page data), `ledger.ts` (simulated holdings), `signing.ts` (ES256 token, P-256 payload stamps), `explorer.ts`, `store.ts`, `mock.ts` |
 
 ## Agent skill & CLI
 
@@ -126,7 +182,7 @@ Names are matched case-insensitively (testnets first); `_` works in place of `-`
 - LLM output is untrusted: only a plain, length-capped CLI line is accepted (shell metacharacters rejected, unknown commands refused), orders above `MAX_ORDER_USD` are refused inside the `trade` command, and at most one trade runs per request. Command output is fed back to the model labelled as data.
 - `POST /api/agent/agent-skills` uses the same cookie session as the UI; `tmcli` stores that cookie in `~/.config/tmcli/config.json` (mode 600).
 - Signer private keys are stored server-side only (`.data/users.json`, git-ignored, mode 600). **Use a KMS/HSM and real authentication in production** — the demo identifies users by username + cookie only.
-- The price chart uses real daily closes from the True Markets Market Data API (`/v1/defi/market/prices/candles`, no key). Tokenized listings are tried as `TICKER`, `TICKERC`, `TICKERX`. Tickers without a series (for example VOO, IWM) fall back to an *indicative simulated series*, and the chart says so. The executed price comes from the Gateway quote.
+- The price chart uses real closes from the True Markets Market Data API (`/v1/defi/market/prices/candles`, no key). The buttons at its top right pick the period: **1h** (1-minute), **24h** (5-minute), **Week** (hourly), **Month** (4-hour) and **Year** (daily, the default); intraday times are UTC. Tokenized listings are tried as `TICKER`, `TICKERC`, `TICKERX`. A ticker with data but none in the chosen period shows a message; a ticker with no data at all falls back to an *indicative simulated series*, and the chart says so. The header's change is always against the previous daily close. The executed price comes from the Gateway quote.
 - Orders stay on the Gateway API: the Trading API exposes the same order endpoints but acts on one personal account, whereas this app creates a wallet per chat user with `TM-On-Behalf-Of`.
 - The Gateway order/transaction response schemas are only partly documented. Transaction hashes are discovered defensively (`explorer.ts`) and the explorer is chosen from the asset's chain, testnets included (see "Supported chains & block explorers"). Verify against live responses before relying on them.
 - Orders need an explicit **Sign** click on the quote (human-in-the-loop). Pending quotes live in server memory, so they are lost on restart; use a shared store if you run several instances.

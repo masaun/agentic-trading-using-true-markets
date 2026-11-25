@@ -41,7 +41,3 @@ export function mockExecute(order_id: string) {
       : "0x" + randomBytes(32).toString("hex"),
   };
 }
-
-export function mockBalances() {
-  return { data: [{ symbol: "USDC", chain: "solana", available: "10000.00" }] };
-}

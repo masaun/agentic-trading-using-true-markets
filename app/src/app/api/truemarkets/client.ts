@@ -1,6 +1,7 @@
 import { loadP256Key, signOrgToken, generateSigner, stamp } from "./signing";
 import type { StoredUser, Wallet } from "./store";
 import * as mock from "./mock";
+import { simulatedBalances } from "./ledger";
 
 const BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
 
@@ -120,8 +121,13 @@ export async function createUser(username: string): Promise<Omit<StoredUser, "or
 }
 
 export async function getBalances(user: StoredUser) {
-  if (user.mock) return mock.mockBalances();
+  if (user.mock) return simulatedBalances(user.orders ?? []);
   return call("/v1/gateway/balances", { onBehalfOf: user.userId });
+}
+
+/** Valued balances and PnL for a Gateway user (live accounts only). */
+export async function getGatewayPortfolio(user: StoredUser) {
+  return call("/v1/gateway/portfolio", { onBehalfOf: user.userId });
 }
 
 export async function placeOrder(
