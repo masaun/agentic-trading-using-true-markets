@@ -1,0 +1,31 @@
+.discover { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.discover h2 { margin: 0; font-size: 26px; }
+.discover-search { max-width: 560px; padding: 10px 14px; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; }
+.filter { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 14px; font-size: 13px; color: var(--muted); cursor: pointer; }
+.filter:hover { border-color: var(--accent); }
+.filter.on { background: var(--panel2); border-color: var(--accent); color: var(--text); }
+.table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+table.markets { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+table.markets th, table.markets td { padding: 8px 14px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+table.markets tbody tr:last-child td { border-bottom: 0; }
+table.markets th { font-size: 12px; font-weight: 500; color: var(--muted); }
+table.markets .num { text-align: right; }
+table.markets tbody tr { cursor: pointer; }
+table.markets tbody tr:hover { background: var(--panel2); }
+.sort { background: none; border: 0; padding: 0; color: inherit; font: inherit; cursor: pointer; }
+.sort:hover { color: var(--text); }
+.market-name { display: flex; align-items: center; gap: 8px; }
+.star { background: none; border: 0; padding: 4px; color: var(--muted); font-size: 16px; cursor: pointer; }
+.star.on { color: var(--warn); }
+.market-open { display: flex; align-items: center; gap: 12px; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.market-open .asset-sub { max-width: 340px; overflow: hidden; text-overflow: ellipsis; }
+.spark { display: inline-block; vertical-align: middle; }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pager nav { display: flex; align-items: center; gap: 6px; }
+.pager button { min-width: 32px; height: 32px; background: none; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.pager button.on { border-color: var(--accent); color: var(--accent); }
+.pager button:disabled { opacity: .4; cursor: not-allowed; }
+.pager select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; }
+/* Narrow screens split the main area into two rows for Trade; Discover takes both. */
+@media (max-width: 900px) { .single:has(> .discover) { grid-row: 1 / -1; } }

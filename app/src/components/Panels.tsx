@@ -13,27 +13,13 @@ function useFetch<T>(url: string, enabled: boolean) {
   return { data, err };
 }
 
-export function Portfolio({ account }: { account: Account | null }) {
-  const { data, err } = useFetch<{ data: { symbol: string; chain: string; available: string }[] }>("/api/portfolio", !!account);
-  if (!account) return <div className="empty">Connect your wallet to see balances.</div>;
-  return (
-    <>
-      <h2>Portfolio</h2>
-      {err && <div className="err">{err}</div>}
-      <table className="data">
-        <thead><tr><th>Asset</th><th>Network</th><th>Available</th></tr></thead>
-        <tbody>{(data?.data ?? []).map((b, i) => <tr key={i}><td>{b.symbol}</td><td>{b.chain}</td><td>{b.available}</td></tr>)}</tbody>
-      </table>
-    </>
-  );
-}
-
-export function History({ account }: { account: Account | null }) {
+/** `embedded` leaves out the heading, for use inside another page. */
+export function History({ account, embedded }: { account: Account | null; embedded?: boolean }) {
   const { data } = useFetch<{ orders: any[] }>("/api/orders", !!account);
   if (!account) return <div className="empty">Connect your wallet to see order history.</div>;
   return (
     <>
-      <h2>Order history</h2>
+      {!embedded && <h2>Order history</h2>}
       <table className="data">
         <thead><tr><th>Time</th><th>Side</th><th>Asset</th><th>Amount</th><th>Status</th><th>Transaction</th></tr></thead>
         <tbody>

@@ -1,0 +1,50 @@
+/* Allocation colors: validated for color-vision deficiency against both panel surfaces. */
+.portfolio { --kind-cash: #3987e5; --kind-stock: #199e70; --kind-etf: #c98500; --kind-other: var(--muted); max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+@media (prefers-color-scheme: light) { .portfolio { --kind-cash: #2a78d6; --kind-stock: #1baa7a; --kind-etf: #eda100; } }
+.portfolio h2 { margin: 0; font-size: 26px; }
+.portfolio h3 { margin: 0; font-size: 18px; }
+.pf-top { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 24px; align-items: start; }
+.pf-top > section { display: flex; flex-direction: column; gap: 8px; }
+.pf-value { font-size: 34px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pf-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.pf-change { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pf-ranges { display: flex; gap: 4px; }
+.pf-ranges button { background: none; border: 0; border-radius: 8px; padding: 4px 12px; color: var(--muted); cursor: pointer; }
+.pf-ranges button.on { background: var(--panel2); color: var(--text); font-weight: 600; }
+.pf-ranges button:disabled { cursor: default; opacity: .5; }
+.pf-chart { height: 360px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.pf-placeholder { height: 100%; min-height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 24px; text-align: center; }
+.pf-overview { display: flex; flex-direction: column; gap: 12px; }
+.pf-overview p { margin: 0; color: var(--muted); }
+.pf-overview p b { color: var(--text); }
+.pf-bar { display: flex; gap: 2px; height: 8px; border-radius: 4px; overflow: hidden; background: var(--panel2); }
+.pf-bar span { flex-basis: 0; min-width: 3px; }
+.kind-cash { background: var(--kind-cash); } .kind-stock { background: var(--kind-stock); } .kind-etf { background: var(--kind-etf); } .kind-other { background: var(--kind-other); }
+.pf-card { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); font-variant-numeric: tabular-nums; }
+.pf-card li, .pf-pnl > div { display: flex; align-items: center; gap: 10px; padding: 11px 14px; }
+.pf-card li + li, .pf-pnl > div + div { border-top: 1px solid var(--line); }
+.pf-dot { width: 8px; height: 8px; border-radius: 50%; }
+.pf-label { flex: 1; }
+.pf-pnl > div { justify-content: space-between; }
+.pf-pnl dt { color: var(--muted); }
+.pf-pnl dd { margin: 0; font-weight: 600; }
+.pf-activity { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.pf-tabs { display: flex; align-items: center; gap: 4px; padding: 0 14px; border-bottom: 1px solid var(--line); }
+.pf-tabs button { background: none; border: 0; border-bottom: 2px solid transparent; padding: 12px 10px 10px; color: var(--muted); cursor: pointer; }
+.pf-tabs button.on { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.pf-tabs label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.pf-scroll { overflow-x: auto; }
+.pf-scroll table.data td { white-space: nowrap; }
+.pf-scroll > .empty + .empty { padding-top: 0; }
+.pf-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.pf-table th, .pf-table td { padding: 9px 14px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.pf-table th:first-child, .pf-table td:first-child { text-align: left; }
+.pf-table th { font-size: 12px; font-weight: 500; color: var(--muted); }
+.pf-table tbody tr:last-child td { border-bottom: 0; }
+.pf-table tr.link-row { cursor: pointer; }
+.pf-table tr.link-row:hover { background: var(--panel2); }
+.pf-asset { display: flex; align-items: center; gap: 12px; background: none; border: 0; padding: 0; text-align: left; }
+button.pf-asset { cursor: pointer; }
+@media (max-width: 1100px) { .pf-top { grid-template-columns: minmax(0, 1fr); } }
+/* Narrow screens split the main area into two rows for Trade; Portfolio takes both. */
+@media (max-width: 900px) { .single:has(> .portfolio) { grid-row: 1 / -1; } }

@@ -1,12 +1,15 @@
 const MD_BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
 
-/** Real daily closes from the True Markets Market Data API (public, no API key).
+/** Tokenized stocks/ETFs are listed as TICKER, TICKERc (Coinbase) or TICKERx (Backed/xStocks). */
+const candidates = (ticker: string) => [ticker, `${ticker}C`, `${ticker}X`];
+
+/** Real closes (daily unless another resolution is asked for) from the True Markets Market Data API (public, no API key).
  *  GET /v1/defi/market/prices/candles — tokenized stocks/ETFs are listed as TICKER, TICKERc (Coinbase) or TICKERx (Backed/xStocks). */
-export async function marketData(ticker: string, window = "180d") {
-  for (const sym of [ticker, `${ticker}C`, `${ticker}X`]) {
-    const url = `${MD_BASE}/v1/defi/market/prices/candles?symbol=${encodeURIComponent(sym)}&window=${window}&resolution=1d`;
+export async function marketData(ticker: string, window = "180d", resolution = "1d") {
+  for (const sym of candidates(ticker)) {
+    const url = `${MD_BASE}/v1/defi/market/prices/candles?symbol=${encodeURIComponent(sym)}&window=${window}&resolution=${resolution}`;
     try {
-      const res = await fetch(url, { cache: "no-store" });
+      const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
       if (!res.ok) continue;
       const j = await res.json();
       const byTime = new Map<number, number>();
@@ -22,4 +25,66 @@ export async function marketData(ticker: string, window = "180d") {
     }
   }
   return null;
+}
+
+/** Symbols per batch request. */
+const BATCH = 300;
+
+/** Last week of daily closes, keyed by upper-case listing symbol. Listings with fewer than two closes are omitted.
+ *  GET /v1/defi/market/prices/history/batch — same listings and closes as the chart. */
+async function dailyCloses(symbols: string[]) {
+  const query = symbols.map(encodeURIComponent).join(",");
+  const url = `${MD_BASE}/v1/defi/market/prices/history/batch?symbols=${query}&window=7d&resolution=1d`;
+  const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`Market Data API: HTTP ${res.status}`);
+  const closes = new Map<string, number[]>();
+  for (const r of (await res.json()).results ?? []) {
+    const values = (r.points ?? []).map((p: { price: string }) => Number(p.price)).filter(Number.isFinite);
+    if (values.length >= 2) closes.set(String(r.symbol).toUpperCase(), values);
+  }
+  return closes;
+}
+
+/** Latest daily close and its change from the previous one. */
+function quoteFrom(values: number[]) {
+  const [prev, price] = values.slice(-2).map((n) => Number(n.toFixed(2)));
+  return { price, change: price / prev - 1 };
+}
+
+/** Quotes for a few tickers in one request. Tickers without data are omitted. */
+export async function latestQuotes(tickers: string[]) {
+  const closes = await dailyCloses(tickers.flatMap(candidates));
+  const quotes: Record<string, { price: number; change: number }> = {};
+  for (const ticker of tickers) {
+    const v = candidates(ticker).map((s) => closes.get(s.toUpperCase())).find(Boolean);
+    if (v) quotes[ticker] = quoteFrom(v);
+  }
+  return quotes;
+}
+
+/** Quote, priced listing and weekly closes for a whole catalog, in parallel batches.
+ *  `exact` looks up each symbol as listed; otherwise the tokenized variants of a plain ticker are tried too.
+ *  A failed batch leaves its tickers out and sets `complete` to false. */
+export async function weeklyQuotes(tickers: string[], exact: boolean) {
+  const lookup = exact ? (t: string) => [t] : candidates;
+  const symbols = tickers.flatMap(lookup);
+  const batches = Array.from({ length: Math.ceil(symbols.length / BATCH) }, (_, i) => symbols.slice(i * BATCH, (i + 1) * BATCH));
+  const closes = new Map<string, number[]>();
+  let failed = 0;
+  // A few at a time: the live catalog needs several batches.
+  for (let i = 0; i < batches.length; i += 4) {
+    for (const r of await Promise.allSettled(batches.slice(i, i + 4).map(dailyCloses))) {
+      if (r.status === "fulfilled") r.value.forEach((v, k) => closes.set(k, v));
+      else failed++;
+    }
+  }
+  if (batches.length && failed === batches.length) throw new Error("Market Data API is unavailable");
+  const quotes: Record<string, { price: number; change: number; listing: string; trend: number[] }> = {};
+  for (const ticker of tickers) {
+    const listing = lookup(ticker).map((s) => s.toUpperCase()).find((s) => closes.has(s));
+    if (!listing) continue;
+    const trend = closes.get(listing)!;
+    quotes[ticker] = { ...quoteFrom(trend), listing, trend };
+  }
+  return { quotes, complete: failed === 0 };
 }
