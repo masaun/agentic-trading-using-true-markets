@@ -1,9 +1,81 @@
 export interface Account {
   username: string;
   userId: string;
+  /** True Markets wallets. */
   wallets: { address: string; chain_family: string }[];
+  /** Browser wallet that owns the account. */
+  externalWallet?: string;
   mock: boolean;
   createdAt: string;
+}
+
+export interface TokenBalance {
+  symbol: string;
+  chain: string;
+  /** The True Markets wallet holding it; "other" for exchange and unrecognised venues. */
+  wallet: "solana" | "evm" | "other";
+  total: string;
+  available?: string;
+  /** USD; absent when no price is known. */
+  value?: number;
+}
+
+export interface EvmChain {
+  id: number;
+  name: string;
+  nativeCurrency: { name: string; symbol: string; decimals: number };
+  rpcUrls: string[];
+  explorer?: string;
+}
+
+export interface DepositAsset {
+  assetId: string;
+  symbol: string;
+  chain: string;
+  decimals: number;
+  evm: EvmChain;
+  /** ERC-20 contract; null for the chain's native coin. */
+  token: `0x${string}` | null;
+}
+
+export interface WithdrawAsset {
+  assetId: string;
+  symbol: string;
+  chain: string;
+  decimals: number;
+  available: string;
+}
+
+export interface FundsOverview {
+  simulated: boolean;
+  /** Browser wallet that owns the account: the source of deposits and the destination of withdrawals. */
+  wallet: string;
+  /** True Markets EVM wallet; null in Simulation mode. */
+  depositAddress: string | null;
+  depositAssets: DepositAsset[];
+  withdrawable: WithdrawAsset[];
+  /** Balances that cannot be sent to an EVM wallet (for example on Solana). */
+  elsewhere: { symbol: string; chain: string; available: string }[];
+  balancesError?: string;
+}
+
+export interface WithdrawQuote {
+  withdrawalId: string;
+  symbol: string;
+  chain: string;
+  amount: string;
+  to: string;
+  fee?: string;
+  received?: string;
+  expiresAt: string;
+  simulated: boolean;
+}
+
+export interface WithdrawResult {
+  status: "completed" | "pending";
+  txHash?: string;
+  url?: string;
+  simulated: boolean;
 }
 
 export interface Stock {

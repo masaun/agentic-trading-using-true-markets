@@ -30,14 +30,14 @@ export interface PortfolioView {
   unrealizedPnl: number | null;
   realizedPnl: number | null;
   holdings: Holding[];
-  /** Daily USD values, oldest first. */
-  history: Close[];
+  /** Daily USD values, oldest first. `flow` is the net amount deposited up to that day. */
+  history: (Close & { flow?: number })[];
   /** "account": value of the account over time. "holdings": today's holdings valued at past closes. */
   historyKind: "account" | "holdings";
   notes: string[];
 }
 
-const STABLES = new Set(["USDC", "USDT", "PYUSD", "USDG", "DAI"]);
+export const STABLES = new Set(["USDC", "USDT", "PYUSD", "USDG", "DAI"]);
 
 /** Adds catalog name, logo and asset kind to a holding. */
 async function describer() {
@@ -55,35 +55,37 @@ const quotesFor = (symbols: string[]) => (symbols.length ? latestQuotes(symbols)
 const today = () => Math.floor(Date.now() / 1000 / DAY) * DAY;
 
 /** Value on each day from `first` to today: cash plus every holding at that day's close, with the latest price for today. */
-function valueHistory(first: number, series: Map<string, Close[]>, latest: Record<string, { price: number }>, at: (day: number) => { cash: number; qty: Map<string, number> }) {
-  const points: Close[] = [];
+function valueHistory(first: number, series: Map<string, Close[]>, latest: Record<string, { price: number }>, at: (day: number) => { cash: number; qty: Map<string, number>; flow?: number }) {
+  const points: PortfolioView["history"] = [];
   for (let day = first; day <= today(); day += DAY) {
-    const { cash, qty } = at(day);
+    const { cash, qty, flow } = at(day);
     let value = cash;
     for (const [symbol, n] of qty) {
       const closes = series.get(symbol);
       if (closes) value += n * (day === today() ? (latest[symbol]?.price ?? closeAt(closes, day)) : closeAt(closes, day));
     }
-    points.push({ time: day, value: Number(value.toFixed(2)) });
+    points.push({ time: day, value: Number(value.toFixed(2)), flow });
   }
   return points;
 }
 
 function holdingsAfter(fills: Fill[]) {
   let cash = START_CASH;
+  let flow = 0;
   const qty = new Map<string, number>();
   for (const f of fills) {
     cash += f.cash;
-    qty.set(f.symbol, (qty.get(f.symbol) ?? 0) + f.qty);
+    flow += f.flow ?? 0;
+    if (f.symbol) qty.set(f.symbol, (qty.get(f.symbol) ?? 0) + f.qty);
   }
-  return { cash, qty };
+  return { cash, qty, flow };
 }
 
 async function simulated(user: StoredUser): Promise<PortfolioView> {
   const orders = user.orders ?? [];
   const symbols = [...new Set(orders.map((o) => o.symbol))];
   const [series, quotes, describe] = await Promise.all([priceSeries(symbols), quotesFor(symbols), describer()]);
-  const book = replay(orders, series);
+  const book = replay(orders, series, user.funds);
   const holdings: Holding[] = [
     { ...describe("USDC"), chain: "solana", qty: book.cash, price: 1, value: book.cash },
     ...book.positions.map((p): Holding => {
@@ -96,7 +98,7 @@ async function simulated(user: StoredUser): Promise<PortfolioView> {
   // Start the day before the account (or its first order) existed, so there is always a starting point.
   const started = Math.min(Date.parse(user.createdAt) / 1000, ...book.fills.map((f) => f.time), Date.now() / 1000);
   const history = valueHistory(Math.floor(started / DAY - 1) * DAY, series, quotes, (day) => holdingsAfter(book.fills.filter((f) => f.time < day + DAY)));
-  const notes = [`Simulated account: starts with $${START_CASH.toLocaleString("en-US")} of cash, and each order is filled at that day's close.`];
+  const notes = [`Simulated account: starts with $${START_CASH.toLocaleString("en-US")} of cash, plus any simulated deposits and withdrawals, and each order is filled at that day's close.`];
   if (book.skipped) {
     notes.push(`${book.skipped} order${book.skipped > 1 ? "s are" : " is"} not counted: more was sold than held, more cash was spent than available, or no price was found.`);
   }

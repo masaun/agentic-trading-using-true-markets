@@ -5,7 +5,7 @@ Recipes for combining `tmcli` commands. Read this with `skill references/trading
 ## Buy / sell
 1. `assets <SYMBOL>` — confirm the ticker is tradable (skip if the user named a very common one such as AAPL, SPY).
 2. `balances` — confirm there is enough USDC when the amount is large.
-3. `trade buy|sell <SYMBOL> --usd N [--chain <chain>]` (add `--chain` whenever the user named a network, e.g. `--chain base-sepolia`; run `assets <SYMBOL>` to see which chains list it) (or `--shares N`). Use `--dry-run` first only if the user asks to "check" or "simulate".
+3. `trade buy|sell <SYMBOL> --usd N [--chain <chain>]` (or `--shares N`). Add `--chain` only when the user named a network or chain ID, e.g. `--chain base-sepolia` or `--chain 84532`; run `assets <SYMBOL>` to see which chains list it. With no chain, run `trade` without it: it asks the user, and the app resumes the order when they answer. Use `--dry-run` first only if the user asks to "check" or "simulate".
 4. `trade` only produces a **quote** (Read → Check → Quote). Nothing is executed until the user clicks **Sign** in the chat. Tell the user to review the quote and sign or cancel; do not run `trade` again and never try `confirm`.
 5. Settlement (sign → execute → settle) happens after the click, and the chat shows the order id, status and **explorer URL**.
 
@@ -18,6 +18,6 @@ Recipes for combining `tmcli` commands. Read this with `skill references/trading
 
 ## Failure handling
 - `exceeds the per-order limit` → tell the user the limit and ask for a smaller amount. Do not split the order to get around it.
-- `not available on "<chain>"` → the reply lists the chains that do list the ticker; offer them, do not switch chain silently.
+- `not available on <chain>` → in the chat, `trade` asks the user to pick a chain that lists the ticker. Elsewhere the reply lists those chains; offer them. Never switch chain silently.
 - `not tradable` → run `assets <QUERY>` and offer close matches.
 - `Tx hash not published yet` → say so; suggest `order <id>` again in a few seconds. Never invent a hash.

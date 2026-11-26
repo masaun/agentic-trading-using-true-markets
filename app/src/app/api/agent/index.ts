@@ -1,23 +1,41 @@
-import { execute } from "./agent-skills/scripts/cli";
+import { execute, type CmdResult, type Ctx } from "./agent-skills/scripts/cli";
+import { chainAnswer, chainLabel } from "../truemarkets/chains";
 import type { StoredUser } from "../truemarkets/store";
 import { loadSkillPrompt, nearChat, parseHeuristic, parseTurn, type ChatMsg } from "./llm";
+import { takeDraft } from "./pending";
 import type { AgentEvent } from "./types";
 
 type Emit = (e: AgentEvent) => void;
 
 const MAX_TURNS = 6;
 const LLM_LABEL = "Understanding your request with NEAR AI (confidential inference)";
+const QUOTE_READY = "Here is your quote. Review it and click Sign to execute, or Cancel.";
+
+/** `trade` stopped to ask the user for a chain. Only the user can answer, so the run ends there. */
+const awaitingChain = (r: CmdResult) => (r.data as { awaitingChain?: boolean } | undefined)?.awaitingChain === true;
 
 /**
  * The internal agent: an LLM that has read agent-skills/SKILL.md and drives the platform
  * through the `tmcli` command registry (agent-skills/scripts/cli).
  * prompt -> NEAR AI -> {"command"} -> CLI (guardrails, Gateway, signing) -> result -> NEAR AI -> {"reply"}
  * Without NEAR_AI_API_KEY a local parser maps the prompt to the same CLI commands.
+ * An order that names no chain stops at a "which chain?" question; the answer is matched here, without the LLM.
  */
 export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
-  const ctx = { user, emit, prompt, tradesLeft: { n: 1 }, viaAgent: true };
+  const ctx: Ctx = { user, emit, prompt, tradesLeft: { n: 1 }, viaAgent: true };
   const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) =>
     emit({ type: "step", id, label, status, detail });
+
+  // The answer to "which chain?". Any other message abandons the waiting order.
+  const draft = takeDraft(user.userId);
+  const answer = chainAnswer(prompt, draft?.chains);
+  if (answer) {
+    if (!draft) return emit({ type: "reply", text: "No order is waiting for a chain. Send the full order, e.g. “Buy $50 of AAPL on Base”." });
+    step("answer", "Reading your chain choice", "done", chainLabel(answer));
+    const flag = draft.unit === "shares" ? "--shares" : "--usd";
+    const r = await execute(["trade", draft.side, draft.symbol, flag, String(draft.amount)], { ...ctx, prompt: draft.prompt, chosenChain: answer });
+    return emit({ type: "reply", text: r.ok && !awaitingChain(r) ? QUOTE_READY : r.text });
+  }
 
   if (!process.env.NEAR_AI_API_KEY) {
     // Offline fallback: regex intent -> same command, same guardrails.
@@ -30,11 +48,9 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
       return emit({ type: "reply", text: r.text });
     }
     const flag = intent.unit === "shares" ? "--shares" : "--usd";
-    const chain = intent.chain ? ` --chain ${intent.chain}` : "";
-    const r = await execute(`trade ${intent.side} ${intent.symbol} ${flag} ${intent.amount}${chain}`, ctx);
-    if (!r.ok) emit({ type: "reply", text: r.text });
-    else emit({ type: "reply", text: "Here is your quote. Review it and click Sign to execute, or Cancel." });
-    return;
+    // `trade` reads the chain from the prompt itself.
+    const r = await execute(`trade ${intent.side} ${intent.symbol} ${flag} ${intent.amount}`, ctx);
+    return emit({ type: "reply", text: r.ok && !awaitingChain(r) ? QUOTE_READY : r.text });
   }
 
   const messages: ChatMsg[] = [
@@ -59,6 +75,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     step(`cmd${turn}`, `tmcli ${t.command}`, "running");
     const r = await execute(t.command, ctx);
     step(`cmd${turn}`, `tmcli ${t.command}`, r.ok ? "done" : "error", r.ok ? undefined : r.text);
+    if (awaitingChain(r)) return emit({ type: "reply", text: r.text });
     // Command output is untrusted data: label it and cap its size before it re-enters the prompt.
     messages.push({ role: "assistant", content });
     messages.push({

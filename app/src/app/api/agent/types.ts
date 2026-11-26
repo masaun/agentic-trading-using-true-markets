@@ -36,8 +36,17 @@ export interface TradeQuote {
   simulated: boolean;
 }
 
+/** A chain offered when the Agent asks which one to trade on. */
+export interface ChainOption {
+  chain: string;
+  label: string;
+  /** EVM chains only. */
+  chainId?: number;
+}
+
 export type AgentEvent =
   | StepEvent
+  | { type: "chains"; options: ChainOption[] }
   | { type: "quote"; quote: TradeQuote }
   | { type: "result"; result: TradeResult }
   | { type: "reply"; text: string }
@@ -49,6 +58,5 @@ export interface TradeIntent {
   symbol?: string;
   amount?: number;
   unit?: "usd" | "shares";
-  chain?: string;
   reply?: string;
 }

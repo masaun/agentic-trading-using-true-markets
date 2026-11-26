@@ -13,7 +13,19 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 
 1. [../index.ts](../index.ts) loads `SKILL.md` (frontmatter stripped) and the live `help` output generated from `scripts/cli/commands.ts` into the NEAR AI system prompt.
 2. The model replies with JSON: `{"command":"…"}` or `{"reply":"…"}`.
-3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns.
+3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns. A `trade` that has to ask for a chain ends the run (see below).
 4. The model can pull `references/*.md` on demand with the `skill` command (progressive disclosure).
+
+## Chain selection
+
+A chat order must name a chain or chain ID. Otherwise the Agent asks, and the user's answer resumes the order.
+
+| Stage | What happens | Code |
+| --- | --- | --- |
+| Detect | `trade` reads the chain from the user's prompt. A `--chain` that the LLM added on its own is ignored | [commands.ts](scripts/cli/commands.ts), [chains.ts](../../truemarkets/chains.ts) (`chainsInText`) |
+| Ask | No chain, more than one, or one that does not list the ticker: the order is held and the chat shows a button for each chain that lists it | [pending.ts](../pending.ts) (`saveDraft`) |
+| Resume | The next message, if it is just a chain name or ID, runs `trade` on that chain without calling the LLM. Any other message drops the held order | [../index.ts](../index.ts), `chainAnswer` |
+
+The app holds one waiting order per user for 5 minutes, in server memory. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first listing.
 
 The LLM never receives credentials or signer keys; signing happens only after the wallet owner clicks **Sign** on the quote (`confirm` / `POST /api/agent/confirm`); the LLM can only produce the quote.

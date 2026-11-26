@@ -20,7 +20,7 @@ export async function GET() {
 /** POST { command: "trade buy AAPL --usd 50" } or { argv: [...] } → runs one CLI command as the connected user (cookie session). */
 export async function POST(req: Request) {
   const user = await currentUser();
-  if (!user) return Response.json({ ok: false, text: "Not logged in — run `tmcli login <username>`" }, { status: 401 });
+  if (!user) return Response.json({ ok: false, text: "Not logged in — sign in with a wallet in the web app, or run `tmcli login <username>` (Simulation mode)" }, { status: 401 });
   const body = await req.json().catch(() => ({}));
   const input = Array.isArray(body.argv) && body.argv.every((a: unknown) => typeof a === "string") ? (body.argv as string[]) : body.command;
   if (typeof input === "string" ? input.length > 300 : !Array.isArray(input)) {

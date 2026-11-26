@@ -53,8 +53,8 @@ function die(msg, code = 1) {
 const HELP = `tmcli — trade stocks & ETFs on True Markets from the terminal
 
 Session
-  login <username>        Connect to an existing account on the server
-  signup <username>       Create a new Gateway account (wallets + signer key)
+  login <username>        Connect to an existing account (Simulation mode only)
+  signup <username>       Create a new simulated account (Simulation mode only)
   logout                  Forget the saved session
   config                  Show server URL and login state
 
@@ -66,7 +66,8 @@ Commands (run on the server; same as the in-app agent)
 Global flags
   --json       machine-readable output
   --url URL    server base URL (env TMCLI_URL, default ${DEFAULT_URL})
-  Env: TMCLI_COOKIE overrides the saved session cookie.
+  Env: TMCLI_COOKIE overrides the saved session cookie. With live credentials,
+  sign in with your wallet in the web app and copy its cookie: tm_session=...
 `;
 
 async function main() {

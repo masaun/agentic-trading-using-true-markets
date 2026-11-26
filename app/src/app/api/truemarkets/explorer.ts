@@ -17,6 +17,7 @@ const EXPLORER_TABLE: [string[], string, string][] = [
   [["arbitrum"], "https://arbiscan.io/tx/", ""],
   [["optimism"], "https://optimistic.etherscan.io/tx/", ""],
   [["polygon"], "https://polygonscan.com/tx/", ""],
+  [["robinhood"], "https://robinhoodchain.blockscout.com/tx/", ""],
   [["ethereum", "evm"], "https://etherscan.io/tx/", ""],
 ];
 

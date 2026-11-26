@@ -1,15 +1,15 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { AgentEvent, StepEvent, TradeQuote, TradeResult } from "@/app/api/agent/types";
+import type { AgentEvent, ChainOption, StepEvent, TradeQuote, TradeResult } from "@/app/api/agent/types";
 import ResultTable from "./ResultTable";
 import type { Account } from "./types";
 
-interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; decided?: "signing" | "cancelled" | "done"; busy: boolean }
+interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; chains?: ChainOption[]; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
 const EXAMPLES = ["Buy $50 of AAPL", "Buy 2 shares of SPY", "Sell $25 of TSLA"];
 
-export default function Chat({ account, onSymbol }: { account: Account | null; onSymbol: (s: string) => void }) {
+export default function Chat({ account, walletConnected, onSymbol }: { account: Account | null; walletConnected: boolean; onSymbol: (s: string) => void }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -35,6 +35,7 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
         const e: AgentEvent = JSON.parse(l);
         if (e.type === "symbol") onSymbol(e.symbol);
         else if (e.type === "step") patch(id, (t) => ({ ...t, steps: t.steps.some((s) => s.id === e.id) ? t.steps.map((s) => (s.id === e.id ? e : s)) : [...t.steps, e] }));
+        else if (e.type === "chains") patch(id, (t) => ({ ...t, chains: e.options }));
         else if (e.type === "quote") patch(id, (t) => ({ ...t, quote: e.quote }));
         else if (e.type === "result") patch(id, (t) => ({ ...t, result: e.result }));
         else if (e.type === "reply") patch(id, (t) => ({ ...t, reply: e.text }));
@@ -75,13 +76,13 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
       <div className="messages" aria-live="polite">
         {turns.length === 0 && (
           <div className="empty">
-            {account ? "Tell the agent what to trade." : "Connect your wallet (top right) to start trading."}
+            {account ? "Tell the agent what to trade." : walletConnected ? "Create your True Markets wallet (top right) to start trading." : "Connect your wallet (top right) to start trading."}
             <div className="chips" style={{ justifyContent: "center", marginTop: 12 }}>
               {EXAMPLES.map((e) => <button key={e} className="chip" onClick={() => setText(e)}>{e}</button>)}
             </div>
           </div>
         )}
-        {turns.map((t) => (
+        {turns.map((t, i) => (
           <div key={t.id} style={{ display: "contents" }}>
             <div className="bubble">{t.prompt}</div>
             <div className="agent">
@@ -119,6 +120,16 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
               )}
               {t.result && <ResultTable r={t.result} />}
               {t.reply && !t.result && <div className="reply">{t.reply}</div>}
+              {/* Only the latest question can be answered: the server keeps one waiting order per user. */}
+              {t.chains && !t.busy && i === turns.length - 1 && (
+                <div className="chips" role="group" aria-label="Choose a chain">
+                  {t.chains.map((c) => (
+                    <button key={c.chain} type="button" className="chip" disabled={!account || busy} onClick={() => send(c.label)}>
+                      {c.label}{c.chainId !== undefined && ` · ${c.chainId}`}
+                    </button>
+                  ))}
+                </div>
+              )}
               {t.busy && t.steps.length === 0 && <div className="note">Agent is thinking…</div>}
             </div>
           </div>
@@ -126,7 +137,7 @@ export default function Chat({ account, onSymbol }: { account: Account | null; o
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(text); }}>
-        <input className="input" value={text} onChange={(e) => setText(e.target.value)} disabled={!account || busy} placeholder={account ? "e.g. Buy $50 of AAPL" : "Connect a wallet first"} maxLength={500} />
+        <input className="input" value={text} onChange={(e) => setText(e.target.value)} disabled={!account || busy} placeholder={account ? "e.g. Buy $50 of AAPL" : walletConnected ? "Create your True Markets wallet first" : "Connect a wallet first"} maxLength={500} />
         <button className="btn" disabled={!account || busy || !text.trim()}>Send</button>
       </form>
     </>

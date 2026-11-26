@@ -1,5 +1,6 @@
+import type { Address } from "viem";
 import { loadP256Key, signOrgToken, generateSigner, stamp } from "./signing";
-import type { StoredUser, Wallet } from "./store";
+import { getPendingSigner, getUserByWallet, saveUser, setPendingSigner, withLock, type StoredUser, type Wallet } from "./store";
 import * as mock from "./mock";
 import { simulatedBalances } from "./ledger";
 
@@ -19,6 +20,28 @@ export interface Asset {
   symbol: string;
   chain: string;
   venue: string;
+  /** Token contract; EVM native coins use 0xeeee…eeee. */
+  address?: string | null;
+  decimals?: number;
+  stable?: boolean;
+}
+
+/** A send from a user's wallet (the fields this app reads). */
+export interface Transfer {
+  id: string;
+  status: "awaiting_signature" | "pending" | "completed" | "failed";
+  asset_id: string;
+  asset_symbol?: string;
+  chain?: string;
+  to: string;
+  qty: string;
+  qty_unit: "base" | "quote";
+  fee?: string;
+  received?: string;
+  tx_hash?: string;
+  explorer_url?: string;
+  failure_reason?: string | null;
+  payloads?: unknown[];
 }
 
 export class TMError extends Error {
@@ -80,48 +103,68 @@ export async function listAssets(): Promise<Asset[]> {
   return r.data ?? [];
 }
 
-/** Create a Gateway user (gets a Solana + EVM wallet). Retries 503 (wallets not ready yet). */
-export async function createUser(username: string): Promise<Omit<StoredUser, "orders">> {
-  const signer = generateSigner();
-  const externalRefId = `agent_${username.toLowerCase()}`;
-  let userId: string;
-  let wallets: Wallet[];
-  if (isMock()) {
-    userId = `mock-${crypto.randomUUID()}`;
-    wallets = mock.mockWallets();
-  } else {
-    let r: any;
-    for (let i = 0; i < 5; i++) {
-      try {
-        r = await call(`/v1/account/organizations/${process.env.TM_ORGANIZATION_ID}/users`, {
-          method: "POST",
-          body: { external_ref_id: externalRefId, signer_public_key: signer.publicKeyHex },
-        });
-        break;
-      } catch (e) {
-        if (e instanceof TMError && e.status === 503 && i < 4) {
-          await new Promise((res) => setTimeout(res, 1500));
-          continue;
-        }
-        throw e;
-      }
-    }
-    userId = r.user_id;
-    wallets = r.wallets ?? [];
-  }
+/** Simulated account with random, fake wallet addresses. Nothing is sent to the Gateway. */
+export function createSimUser(username: string, externalWallet?: Address): StoredUser {
   return {
     username,
-    userId,
-    externalRefId,
-    wallets,
-    signer,
+    userId: `mock-${crypto.randomUUID()}`,
+    externalRefId: externalWallet ? walletRefId(externalWallet) : `agent_${username.toLowerCase()}`,
+    externalWallet,
+    wallets: mock.mockWallets(),
+    signer: generateSigner(),
     createdAt: new Date().toISOString(),
-    mock: isMock(),
+    mock: true,
+    orders: [],
   };
 }
 
+/** The Gateway has no field for an external wallet, so the address is carried in the external reference. */
+const walletRefId = (address: Address) => `evm_${address.slice(2).toLowerCase()}`;
+
+const usersPath = () => `/v1/account/organizations/${process.env.TM_ORGANIZATION_ID}/users`;
+
+/** The True Markets account linked to a browser wallet; created on first use. */
+export function openWalletUser(address: Address): Promise<StoredUser> {
+  return withLock(`open:${address.toLowerCase()}`, async () => {
+    const existing = await getUserByWallet(address, isMock());
+    if (existing) return existing;
+    const user = isMock() ? createSimUser(address, address) : await createGatewayUser(address);
+    await saveUser(user);
+    if (!user.mock) await setPendingSigner(user.externalRefId, null);
+    return user;
+  });
+}
+
+/** Create a Gateway user (gets a Solana + EVM wallet). Retries while the wallets are not ready. */
+async function createGatewayUser(address: Address): Promise<StoredUser> {
+  const externalRefId = walletRefId(address);
+  let signer = await getPendingSigner(externalRefId);
+  if (!signer) {
+    // A user created elsewhere keeps its own signer key, so a new one could never sign for it.
+    const found = await call(`${usersPath()}?external_ref_id=${externalRefId}`);
+    if (found.data?.length) {
+      throw new TMError(`True Markets already has an account for this wallet (user ${found.data[0].user_id}), but its signer key is not on this server`, 409);
+    }
+    signer = generateSigner();
+    await setPendingSigner(externalRefId, signer);
+  }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const r = await call(usersPath(), { method: "POST", body: { external_ref_id: externalRefId, signer_public_key: signer.publicKeyHex } });
+      const wallets: Wallet[] = r.wallets ?? [];
+      if (wallets.some((w) => w.chain_family === "evm")) {
+        return { username: address, userId: r.user_id, externalRefId, externalWallet: address, wallets, signer, createdAt: r.created_at ?? new Date().toISOString(), mock: false, orders: [] };
+      }
+      if (attempt >= 5) throw new TMError("True Markets is still setting up your wallets. Try again in a moment.", 503);
+    } catch (e) {
+      if (!(e instanceof TMError && e.status === 503 && attempt < 5)) throw e;
+    }
+    await new Promise((res) => setTimeout(res, 1500));
+  }
+}
+
 export async function getBalances(user: StoredUser) {
-  if (user.mock) return simulatedBalances(user.orders ?? []);
+  if (user.mock) return simulatedBalances(user);
   return call("/v1/gateway/balances", { onBehalfOf: user.userId });
 }
 
@@ -159,6 +202,23 @@ export async function executeOrder(user: StoredUser, orderId: string, signatures
 export async function getOrder(user: StoredUser, orderId: string) {
   if (user.mock) return mock.mockExecute(orderId);
   return call(`/v1/gateway/orders/${orderId}`, { onBehalfOf: user.userId });
+}
+
+/** Send tokens from a live user's wallet. Returns payloads to sign; nothing moves until `executeTransfer`. */
+export async function createTransfer(user: StoredUser, body: { asset_id: string; qty: string; qty_unit: "base"; to: string }): Promise<Transfer> {
+  return call("/v1/gateway/transfers", { method: "POST", onBehalfOf: user.userId, body });
+}
+
+export async function executeTransfer(user: StoredUser, transferId: string, signatures: string[]): Promise<Transfer> {
+  return call(`/v1/gateway/transfers/${encodeURIComponent(transferId)}/execute`, {
+    method: "POST",
+    onBehalfOf: user.userId,
+    body: { signatures, auth_type: "api_key" },
+  });
+}
+
+export async function getTransfer(user: StoredUser, transferId: string): Promise<Transfer> {
+  return call(`/v1/gateway/transfers/${encodeURIComponent(transferId)}`, { onBehalfOf: user.userId });
 }
 
 export async function getOrgTransactions() {

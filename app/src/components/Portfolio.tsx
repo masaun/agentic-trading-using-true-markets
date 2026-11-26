@@ -4,10 +4,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import type { HoldingKind, PortfolioView } from "@/app/api/truemarkets/portfolio";
 import AssetLogo from "./AssetLogo";
-import ConnectButton from "./ConnectButton";
+import { ConnectPrompt, FundsButtons } from "./ConnectButton";
 import { History } from "./Panels";
 import type { Account } from "./types";
 import { REFRESH } from "./useQuotes";
+import { useWallet } from "./wallet/WalletContext";
 import "./Portfolio.css";
 
 /** Chart ranges, in daily points (a range includes its starting point). */
@@ -66,9 +67,10 @@ function ValueChart({ points }: { points: { time: number; value: number }[] }) {
 }
 
 /** Value over time, allocation, holdings and order history of the connected account. */
-export default function Portfolio({ account, onAccount, onSelect }: {
-  account: Account | null; onAccount: () => void; onSelect: (symbol: string) => void;
+export default function Portfolio({ account, onSelect }: {
+  account: Account | null; onSelect: (symbol: string) => void;
 }) {
+  const { fundsVersion } = useWallet();
   const [state, setState] = useState<{ userId: string; view: PortfolioView } | null>(null);
   const [error, setError] = useState("");
   const [range, setRange] = useState<Range>("1M");
@@ -96,7 +98,7 @@ export default function Portfolio({ account, onAccount, onSelect }: {
     load();
     const id = setInterval(load, REFRESH);
     return () => clearInterval(id);
-  }, [load]);
+  }, [load, fundsVersion]);
 
   // Never show another account's figures while this one loads.
   const view = userId && state?.userId === userId ? state.view : null;
@@ -105,9 +107,13 @@ export default function Portfolio({ account, onAccount, onSelect }: {
 
   let change: { usd: number; pct: number; label: string } | null = null;
   if (view?.source === "simulated" && points.length > 1) {
-    const from = points[0].value;
-    const usd = points[points.length - 1].value - from;
-    change = { usd, pct: from ? usd / from : 0, label: range === "All" ? "all time" : `past ${range === "1W" ? "week" : "month"}` };
+    const first = points[0];
+    const last = points[points.length - 1];
+    // Deposits and withdrawals move the value without being profit or loss.
+    const netFlow = (last.flow ?? 0) - (first.flow ?? 0);
+    const usd = last.value - first.value - netFlow;
+    const base = first.value + Math.max(0, netFlow);
+    change = { usd, pct: base ? usd / base : 0, label: range === "All" ? "all time" : `past ${range === "1W" ? "week" : "month"}` };
   } else if (view?.change24h) {
     change = { ...view.change24h, label: "past 24 hours" };
   }
@@ -127,7 +133,7 @@ export default function Portfolio({ account, onAccount, onSelect }: {
         <>
           <b>{title}</b>
           <span className="note">{text}</span>
-          <ConnectButton account={null} onChange={onAccount} />
+          <ConnectPrompt />
         </>
       ) : error ? (
         <>
@@ -142,7 +148,10 @@ export default function Portfolio({ account, onAccount, onSelect }: {
 
   return (
     <div className="portfolio">
-      <h2>Portfolio</h2>
+      <div className="pf-head">
+        <h2>Portfolio</h2>
+        <FundsButtons />
+      </div>
       <div className="pf-top">
         <section aria-label="Account value">
           <div className="pf-value">{view || !account ? money(total) : "—"}</div>
