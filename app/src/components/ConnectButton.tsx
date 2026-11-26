@@ -7,7 +7,7 @@ import { useWallet } from "./wallet/WalletContext";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-/** Deposit funds / Withdraw, for accounts owned by a browser wallet. */
+/** Deposit funds / Withdraw, once there is an account. */
 export function FundsButtons() {
   const { account, address, openFunds } = useWallet();
   if (!account || !address) return null;
@@ -46,8 +46,7 @@ export default function ConnectButton({ onNavigate }: { onNavigate: (view: View)
   // A menu left open must not reappear for the next account.
   useEffect(() => setOpen(false), [account?.userId]);
 
-  // Username accounts (CLI, Simulation mode) have a session without a browser wallet.
-  if (!account) {
+  if (!account || !address) {
     return (
       <>
         <ConnectPrompt />
@@ -56,14 +55,13 @@ export default function ConnectButton({ onNavigate }: { onNavigate: (view: View)
     );
   }
 
-  const evm = account.wallets.find((w) => w.chain_family === "evm") ?? account.wallets[0];
   return (
     <>
-      {address && <button className="btn topbar-deposit" onClick={() => { setOpen(false); openFunds("deposit"); }}>Deposit funds</button>}
+      <button className="btn topbar-deposit" onClick={() => { setOpen(false); openFunds("deposit"); }}>Deposit funds</button>
       <div className={`account ${open ? "open" : ""}`} ref={root}>
         <button className="btn ghost" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {wallet?.info.icon.startsWith("data:image/") ? <img className="btn-icon" src={wallet.info.icon} alt="" width={16} height={16} /> : "● "}
-          {address ? short(address) : `${account.username} · ${evm ? short(evm.address) : ""}`}
+          {short(address)}
         </button>
         {open && <AccountMenu account={account} onClose={() => setOpen(false)} onNavigate={onNavigate} />}
       </div>

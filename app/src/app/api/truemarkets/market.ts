@@ -1,4 +1,8 @@
-const MD_BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
+import { gatewayUrl } from "./config";
+
+export const DAY = 86_400;
+
+export interface Close { time: number; value: number }
 
 /** Tokenized stocks/ETFs are listed as TICKER, TICKERc (Coinbase) or TICKERx (Backed/xStocks). */
 const candidates = (ticker: string) => [ticker, `${ticker}C`, `${ticker}X`];
@@ -7,7 +11,7 @@ const candidates = (ticker: string) => [ticker, `${ticker}C`, `${ticker}X`];
  *  GET /v1/defi/market/prices/candles — tokenized stocks/ETFs are listed as TICKER, TICKERc (Coinbase) or TICKERx (Backed/xStocks). */
 export async function marketData(ticker: string, window = "180d", resolution = "1d") {
   for (const sym of candidates(ticker)) {
-    const url = `${MD_BASE}/v1/defi/market/prices/candles?symbol=${encodeURIComponent(sym)}&window=${window}&resolution=${resolution}`;
+    const url = `${gatewayUrl()}/v1/defi/market/prices/candles?symbol=${encodeURIComponent(sym)}&window=${window}&resolution=${resolution}`;
     try {
       const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
       if (!res.ok) continue;
@@ -27,6 +31,23 @@ export async function marketData(ticker: string, window = "180d", resolution = "
   return null;
 }
 
+/** Close in effect at `time` (seconds): the latest one at or before it, else the first. */
+export function closeAt(series: Close[], time: number) {
+  let value = series[0].value;
+  for (const c of series) {
+    if (c.time > time) break;
+    value = c.value;
+  }
+  return value;
+}
+
+/** A year of daily closes per symbol. Symbols without a series are absent from the map. */
+export async function priceSeries(symbols: string[]) {
+  const unique = [...new Set(symbols)];
+  const all = await Promise.all(unique.map((s) => marketData(s, "365d")));
+  return new Map(unique.flatMap((s, i): [string, Close[]][] => (all[i] ? [[s, all[i]!.data]] : [])));
+}
+
 /** Symbols per batch request. */
 const BATCH = 300;
 
@@ -34,7 +55,7 @@ const BATCH = 300;
  *  GET /v1/defi/market/prices/history/batch — same listings and closes as the chart. */
 async function dailyCloses(symbols: string[]) {
   const query = symbols.map(encodeURIComponent).join(",");
-  const url = `${MD_BASE}/v1/defi/market/prices/history/batch?symbols=${query}&window=7d&resolution=1d`;
+  const url = `${gatewayUrl()}/v1/defi/market/prices/history/batch?symbols=${query}&window=7d&resolution=1d`;
   const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
   if (!res.ok) throw new Error(`Market Data API: HTTP ${res.status}`);
   const closes = new Map<string, number[]>();
@@ -62,12 +83,9 @@ export async function latestQuotes(tickers: string[]) {
   return quotes;
 }
 
-/** Quote, priced listing and weekly closes for a whole catalog, in parallel batches.
- *  `exact` looks up each symbol as listed; otherwise the tokenized variants of a plain ticker are tried too.
- *  A failed batch leaves its tickers out and sets `complete` to false. */
-export async function weeklyQuotes(tickers: string[], exact: boolean) {
-  const lookup = exact ? (t: string) => [t] : candidates;
-  const symbols = tickers.flatMap(lookup);
+/** Quote and weekly closes for a whole catalog of listing symbols, in parallel batches.
+ *  A failed batch leaves its symbols out and sets `complete` to false. */
+export async function weeklyQuotes(symbols: string[]) {
   const batches = Array.from({ length: Math.ceil(symbols.length / BATCH) }, (_, i) => symbols.slice(i * BATCH, (i + 1) * BATCH));
   const closes = new Map<string, number[]>();
   let failed = 0;
@@ -79,12 +97,10 @@ export async function weeklyQuotes(tickers: string[], exact: boolean) {
     }
   }
   if (batches.length && failed === batches.length) throw new Error("Market Data API is unavailable");
-  const quotes: Record<string, { price: number; change: number; listing: string; trend: number[] }> = {};
-  for (const ticker of tickers) {
-    const listing = lookup(ticker).map((s) => s.toUpperCase()).find((s) => closes.has(s));
-    if (!listing) continue;
-    const trend = closes.get(listing)!;
-    quotes[ticker] = { ...quoteFrom(trend), listing, trend };
+  const quotes: Record<string, { price: number; change: number; trend: number[] }> = {};
+  for (const symbol of symbols) {
+    const trend = closes.get(symbol.toUpperCase());
+    if (trend) quotes[symbol] = { ...quoteFrom(trend), trend };
   }
   return { quotes, complete: failed === 0 };
 }

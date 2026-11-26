@@ -15,41 +15,43 @@ Because every path ends in [commands.ts](commands.ts), guardrails (`MAX_ORDER_US
 | [commands.ts](commands.ts) | Command definitions (`trade`, `confirm`, `balances`, `account`, `assets`, `price`, `orders`, `order`, `skill`), help text |
 | [parse.ts](parse.ts) | Tokenizer (rejects shell metacharacters) and flag parser |
 | [index.ts](index.ts) | `execute()` — never throws, returns `{ ok, text, data }` |
-| [tmcli.mjs](tmcli.mjs) | Zero-dependency Node client with session handling (`~/.config/tmcli/config.json`, mode 600) |
+| [tmcli.mjs](tmcli.mjs) | Zero-dependency Node client; takes the session cookie from `TMCLI_COOKIE` and stores nothing |
 
 ## Use
 
+Every confirmed order spends real funds on mainnet. The CLI acts as the wallet signed in to the web app: copy that browser's session cookie.
+
 ```bash
 npm run dev                       # in app
-npm run cli -- signup alice       # or: login alice (Simulation mode only)
-npm run cli -- price AAPL --days 30
-npm run cli -- trade buy AAPL --usd 50 --dry-run
-npm run cli -- trade buy AAPL --usd 50 --chain base-sepolia   # pick the chain by name
-npm run cli -- trade buy AAPL --usd 50 --chain 84532          # or by chain ID
-npm run cli -- trade buy AAPL --usd 50 --json     # returns a quote id; nothing executes yet
-npm run cli -- confirm <quote-id>                    # you sign + settle (or add --cancel)
+export TMCLI_COOKIE="tm_session=…"
+npm run cli -- price SPY --days 30
+npm run cli -- trade buy SPY --usd 50 --dry-run
+npm run cli -- trade buy AAPLC --usd 50 --chain base    # pick the chain by name
+npm run cli -- trade buy AAPLC --usd 50 --chain 8453    # or by chain ID
+npm run cli -- trade buy SPY --usd 50 --json            # returns a quote id; nothing executes yet
+npm run cli -- confirm <quote-id>                       # you sign + settle (or add --cancel)
+npm run cli -- orders --limit 5                         # status and explorer links
 ```
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
 
-Without `--chain`, the terminal and HTTP callers use the first listing. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
+Without `--chain`, the terminal and HTTP callers use the first on-chain listing. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
 
 ## True Markets APIs behind each command
 
 `tmcli.mjs` talks only to the app server. The commands call True Markets from there, through [truemarkets/](../../../../truemarkets/), so the caller never handles API credentials or signer keys.
 
-| Command | True Markets calls | Simulation mode |
-| --- | --- | --- |
-| `signup` (`tmcli.mjs` only) | None: refused with live credentials (sign in with a wallet in the web app and set `TMCLI_COOKIE`) | Simulated account |
-| `login` (`tmcli.mjs` only) | None (reconnects an account stored on the server) | Same |
-| `trade` | `GET /v1/gateway/assets`, then `POST /v1/gateway/orders` for the quote (`--dry-run` stops after the first) | Simulated assets and quote |
-| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found (`--cancel` calls none) | Simulated fill and fake tx hash |
-| `balances` | `GET /v1/gateway/balances` | Derived from the order history and `GET /v1/defi/market/prices/candles` |
-| `assets` | `GET /v1/gateway/assets` | Built-in ticker list |
-| `price` | `GET /v1/defi/market/prices/candles` | Live |
-| `order` | `GET /v1/gateway/orders/{id}` | Simulated status |
-| `account`, `orders` | None (read from the server's user store) | Same |
-| `skill` | None (reads the skill's Markdown files) | Same |
+| Command | True Markets calls |
+| --- | --- |
+| `trade` | `GET /v1/gateway/assets`, then `POST /v1/gateway/orders` for the quote (`--dry-run` stops after the first) |
+| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found (`--cancel` calls none) |
+| `balances` | `GET /v1/gateway/balances` |
+| `assets` | `GET /v1/gateway/assets` |
+| `price` | `GET /v1/defi/market/prices/candles` |
+| `orders` | `GET /v1/gateway/orders/{id}` for recent orders that have not settled |
+| `order` | `GET /v1/gateway/orders/{id}` |
+| `account` | None (read from the server's user store) |
+| `skill` | None (reads the skill's Markdown files) |
 
 Calls that need credentials use an org token, and per-user calls add `TM-On-Behalf-Of`. See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
 

@@ -1,25 +1,16 @@
 import type { Address } from "viem";
 import { loadP256Key, signOrgToken, generateSigner, stamp } from "./signing";
 import { getPendingSigner, getUserByWallet, saveUser, setPendingSigner, withLock, type StoredUser, type Wallet } from "./store";
-import * as mock from "./mock";
-import { simulatedBalances } from "./ledger";
-
-const BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
-
-export function isMock(): boolean {
-  return (
-    process.env.TM_MOCK === "1" ||
-    !process.env.TM_API_KEY_ID ||
-    !process.env.TM_API_PRIVATE_KEY ||
-    !process.env.TM_ORGANIZATION_ID
-  );
-}
+import { gatewayUrl, missingCredentials } from "./config";
+import { isTestNetwork } from "./explorer";
 
 export interface Asset {
   id: string;
   symbol: string;
+  /** Empty for exchange (CeFi) listings. */
   chain: string;
   venue: string;
+  issuer?: string;
   /** Token contract; EVM native coins use 0xeeee…eeee. */
   address?: string | null;
   decimals?: number;
@@ -44,6 +35,17 @@ export interface Transfer {
   payloads?: unknown[];
 }
 
+/** A market order (the fields this app reads). `tx_hash` and `explorer_url` appear once an on-chain order settles. */
+export interface GatewayOrder {
+  /** initialized, pending, cancel_pending, active, complete, canceled or failed. */
+  status: string;
+  executed_qty?: string | number | null;
+  chain?: string | null;
+  tx_hash?: string | null;
+  explorer_url?: string | null;
+  failure_reason?: string | null;
+}
+
 export class TMError extends Error {
   constructor(message: string, public status: number, public requestId?: string) {
     super(message);
@@ -53,6 +55,8 @@ export class TMError extends Error {
 let tokenCache: { token: string; exp: number } | null = null;
 
 async function orgToken(): Promise<string> {
+  const missing = missingCredentials();
+  if (missing.length) throw new TMError(`True Markets is not configured: set ${missing.join(", ")} on the server`, 503);
   if (tokenCache && tokenCache.exp > Date.now() + 60_000) return tokenCache.token;
   const keyId = process.env.TM_API_KEY_ID!;
   const timestamp = Math.floor(Date.now() / 1000);
@@ -72,7 +76,7 @@ async function raw(
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   if (opts.token) headers.Authorization = `Bearer ${opts.token}`;
   if (opts.onBehalfOf) headers["TM-On-Behalf-Of"] = opts.onBehalfOf;
-  const res = await fetch(BASE + path, {
+  const res = await fetch(gatewayUrl() + path, {
     method: opts.method ?? "GET",
     headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -97,25 +101,10 @@ async function call(path: string, opts: { method?: string; body?: unknown; onBeh
 
 // ---------- Public API ----------
 
+/** The public catalog (no key needed), without any test network listing. */
 export async function listAssets(): Promise<Asset[]> {
-  if (isMock()) return mock.MOCK_ASSETS;
-  const r = await raw("/v1/gateway/assets"); // no key needed
-  return r.data ?? [];
-}
-
-/** Simulated account with random, fake wallet addresses. Nothing is sent to the Gateway. */
-export function createSimUser(username: string, externalWallet?: Address): StoredUser {
-  return {
-    username,
-    userId: `mock-${crypto.randomUUID()}`,
-    externalRefId: externalWallet ? walletRefId(externalWallet) : `agent_${username.toLowerCase()}`,
-    externalWallet,
-    wallets: mock.mockWallets(),
-    signer: generateSigner(),
-    createdAt: new Date().toISOString(),
-    mock: true,
-    orders: [],
-  };
+  const r = await raw("/v1/gateway/assets");
+  return ((r.data ?? []) as Asset[]).map((a) => ({ ...a, chain: a.chain ?? "" })).filter((a) => !isTestNetwork(a.chain));
 }
 
 /** The Gateway has no field for an external wallet, so the address is carried in the external reference. */
@@ -126,11 +115,11 @@ const usersPath = () => `/v1/account/organizations/${process.env.TM_ORGANIZATION
 /** The True Markets account linked to a browser wallet; created on first use. */
 export function openWalletUser(address: Address): Promise<StoredUser> {
   return withLock(`open:${address.toLowerCase()}`, async () => {
-    const existing = await getUserByWallet(address, isMock());
+    const existing = await getUserByWallet(address);
     if (existing) return existing;
-    const user = isMock() ? createSimUser(address, address) : await createGatewayUser(address);
+    const user = await createGatewayUser(address);
     await saveUser(user);
-    if (!user.mock) await setPendingSigner(user.externalRefId, null);
+    await setPendingSigner(user.externalRefId, null);
     return user;
   });
 }
@@ -153,7 +142,7 @@ async function createGatewayUser(address: Address): Promise<StoredUser> {
       const r = await call(usersPath(), { method: "POST", body: { external_ref_id: externalRefId, signer_public_key: signer.publicKeyHex } });
       const wallets: Wallet[] = r.wallets ?? [];
       if (wallets.some((w) => w.chain_family === "evm")) {
-        return { username: address, userId: r.user_id, externalRefId, externalWallet: address, wallets, signer, createdAt: r.created_at ?? new Date().toISOString(), mock: false, orders: [] };
+        return { username: address, userId: r.user_id, externalRefId, externalWallet: address, wallets, signer, createdAt: r.created_at ?? new Date().toISOString(), orders: [] };
       }
       if (attempt >= 5) throw new TMError("True Markets is still setting up your wallets. Try again in a moment.", 503);
     } catch (e) {
@@ -164,11 +153,10 @@ async function createGatewayUser(address: Address): Promise<StoredUser> {
 }
 
 export async function getBalances(user: StoredUser) {
-  if (user.mock) return simulatedBalances(user);
   return call("/v1/gateway/balances", { onBehalfOf: user.userId });
 }
 
-/** Valued balances and PnL for a Gateway user (live accounts only). */
+/** Valued balances and PnL of a user. */
 export async function getGatewayPortfolio(user: StoredUser) {
   return call("/v1/gateway/portfolio", { onBehalfOf: user.userId });
 }
@@ -177,7 +165,6 @@ export async function placeOrder(
   user: StoredUser,
   body: { asset_id: string; qty: number; qty_unit: "quote" | "base"; side: "buy" | "sell" },
 ) {
-  if (user.mock) return mock.mockPlaceOrder(body);
   return call("/v1/gateway/orders", {
     method: "POST",
     onBehalfOf: user.userId,
@@ -190,21 +177,20 @@ export function signPayloads(user: StoredUser, payloads: any[]): string[] {
   return payloads.map((p) => stamp(typeof p === "string" ? p : p.payload, user.signer));
 }
 
-export async function executeOrder(user: StoredUser, orderId: string, signatures: string[]) {
-  if (user.mock) return mock.mockExecute(orderId);
-  return call(`/v1/gateway/orders/${orderId}/execute`, {
+/** Submits the signed order. The answer carries only a status: read the order for its transaction hash. */
+export async function executeOrder(user: StoredUser, orderId: string, signatures: string[]): Promise<{ status: string }> {
+  return call(`/v1/gateway/orders/${encodeURIComponent(orderId)}/execute`, {
     method: "POST",
     onBehalfOf: user.userId,
     body: { signatures, auth_type: "api_key" },
   });
 }
 
-export async function getOrder(user: StoredUser, orderId: string) {
-  if (user.mock) return mock.mockExecute(orderId);
-  return call(`/v1/gateway/orders/${orderId}`, { onBehalfOf: user.userId });
+export async function getOrder(user: StoredUser, orderId: string): Promise<GatewayOrder> {
+  return call(`/v1/gateway/orders/${encodeURIComponent(orderId)}`, { onBehalfOf: user.userId });
 }
 
-/** Send tokens from a live user's wallet. Returns payloads to sign; nothing moves until `executeTransfer`. */
+/** Send tokens from a user's wallet. Returns payloads to sign; nothing moves until `executeTransfer`. */
 export async function createTransfer(user: StoredUser, body: { asset_id: string; qty: string; qty_unit: "base"; to: string }): Promise<Transfer> {
   return call("/v1/gateway/transfers", { method: "POST", onBehalfOf: user.userId, body });
 }
@@ -221,6 +207,7 @@ export async function getTransfer(user: StoredUser, transferId: string): Promise
   return call(`/v1/gateway/transfers/${encodeURIComponent(transferId)}`, { onBehalfOf: user.userId });
 }
 
-export async function getOrgTransactions() {
-  return call(`/v1/gateway/organizations/${process.env.TM_ORGANIZATION_ID}/transactions?type=order`);
+/** The organization's transaction row of one order; its `id` is the order id. */
+export async function getOrderTransactions(orderId: string) {
+  return call(`/v1/gateway/organizations/${process.env.TM_ORGANIZATION_ID}/transactions?type=order&id=${encodeURIComponent(orderId)}`);
 }

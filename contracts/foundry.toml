@@ -1,0 +1,27 @@
+[profile.default]
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+solc = "0.8.30"
+evm_version = "cancun"
+optimizer = true
+optimizer_runs = 10_000
+remappings = [
+    "forge-std/=lib/forge-std/src/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+]
+
+[rpc_endpoints]
+base = "${BASE_RPC_URL}"
+
+# Verification through the Etherscan V2 API (one key for all chains, Base included).
+[etherscan]
+base = { key = "${ETHERSCAN_API_KEY}", chain = 8453 }
+
+[fuzz]
+runs = 512
+
+[fmt]
+line_length = 120

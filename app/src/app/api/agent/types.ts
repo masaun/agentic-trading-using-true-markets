@@ -1,3 +1,5 @@
+import type { TxLink } from "@/components/types";
+
 export type StepStatus = "running" | "done" | "error";
 
 export interface StepEvent {
@@ -19,8 +21,8 @@ export interface TradeResult {
   chain: string;
   venue: string;
   at: string;
-  simulated: boolean;
-  txs: { chain: string; hash: string; url: string }[];
+  failureReason?: string;
+  txs: TxLink[];
 }
 
 /** Step 3 (Quote): shown in chat with Sign / Cancel buttons. Nothing is executed until the user signs. */
@@ -33,7 +35,6 @@ export interface TradeQuote {
   chain: string;
   venue: string;
   expiresAt: string;
-  simulated: boolean;
 }
 
 /** A chain offered when the Agent asks which one to trade on. */

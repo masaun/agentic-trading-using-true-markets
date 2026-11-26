@@ -1,10 +1,12 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { chainLabel, chainOption, chainsInText, resolveChain } from "@/app/api/truemarkets/chains";
+import { underlying } from "@/app/api/truemarkets/catalog";
 import * as tm from "@/app/api/truemarkets/client";
-import { chainMatches, explorerUrl, findTxHashes } from "@/app/api/truemarkets/explorer";
+import { chainMatches, isTestNetwork, txLink } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
-import { addOrder, type StoredUser } from "@/app/api/truemarkets/store";
+import { applyOrder, isSettled, syncOrders } from "@/app/api/truemarkets/orders";
+import { saveOrder, type OrderRecord, type StoredUser } from "@/app/api/truemarkets/store";
 import type { AgentEvent, TradeQuote, TradeResult } from "../../../types";
 import { saveDraft, savePending, takePending } from "../../../pending";
 import { numFlag, parseArgv, type Parsed } from "./parse";
@@ -15,7 +17,7 @@ export interface Ctx {
   emit: (e: AgentEvent) => void;
   /** The natural-language prompt that triggered this run (stored with the order). */
   prompt?: string;
-  /** Remaining real (non dry-run) trades this run may execute. */
+  /** Remaining non dry-run trades this run may execute. */
   tradesLeft: { n: number };
   /** True when the internal LLM agent is the caller. It may never sign (see Command.humanOnly) or pick a chain. */
   viaAgent?: boolean;
@@ -46,7 +48,6 @@ export interface Command {
 
 export const SKILL_DIR = path.join(process.cwd(), "src/app/api/agent/agent-skills");
 const ETF_HINT = new Set(["SPY", "QQQ", "VOO", "IWM", "GLD", "VTI", "DIA", "ARKK"]);
-const TERMINAL = ["complete", "canceled", "failed"];
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SYMBOL = /^[A-Za-z0-9.\-]{1,12}$/;
 const CHAIN = /^(?:\d{1,10}|[A-Za-z][A-Za-z0-9 _\-]{1,30})$/;
@@ -73,7 +74,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   const unit = usd !== undefined ? "usd" : "shares";
   const amount = (usd ?? shares)!;
   const chainFlag = p.flags.chain;
-  if (chainFlag !== undefined && (typeof chainFlag !== "string" || !CHAIN.test(chainFlag))) return fail("--chain needs a chain name or chain ID, e.g. --chain base or --chain 84532");
+  if (chainFlag !== undefined && (typeof chainFlag !== "string" || !CHAIN.test(chainFlag))) return fail("--chain needs a chain name or chain ID, e.g. --chain base or --chain 8453");
   // In the chat the chain must come from the user (prompt or answer), so a --chain the LLM picked is ignored.
   const userChain = (listed: string[]) => {
     const named = chainsInText(ctx.prompt ?? "", listed);
@@ -96,35 +97,48 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "running");
     const assets = await tm.listAssets();
     const listings = assets.filter((a) => a.symbol.toUpperCase() === symbol);
-    if (!listings.length) throw new Error(`${symbol} is not tradable on the Gateway. Examples: ${assets.slice(0, 6).map((a) => a.symbol).join(", ")}`);
-    // Some catalog entries carry no chain.
+    if (!listings.length) {
+      // Issuers list a share under their own symbol (AAPL as AAPLC, AAPLX). These are different tokens, so the user picks.
+      const variants = [...new Set(assets.filter((a) => underlying(a.symbol.toUpperCase(), a.issuer) === symbol)
+        .map((a) => `${a.symbol} (${a.chain || "exchange"})`))];
+      if (!variants.length) throw new Error(`${symbol} is not tradable on the Gateway. Search with: assets <QUERY>`);
+      const text = `${symbol} is not listed under that symbol. It is listed as: ${variants.join(", ")}. Send the order again with the one you want. Nothing has been ordered.`;
+      step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed as: ${variants.join(", ")}`);
+      return ctx.viaAgent ? { ok: true, data: { awaitingUser: true, symbol, variants }, text } : fail(text);
+    }
+    // Exchange (CeFi) listings carry no chain.
     const listedChains = [...new Set(listings.map((a) => a.chain).filter(Boolean))];
     // Read the prompt again: the catalog may use chain names the app does not know in advance.
     if (ctx.viaAgent) chain = userChain(listedChains);
-    // Requested chain -> exact listing on that chain. No chain -> ask in the chat; first listing elsewhere.
-    const asset = chain ? listings.find((a) => a.chain && chainMatches(a.chain, chain!)) : listings[0];
+    // A test network is never swapped for its mainnet: the order would spend real funds the user did not mean to.
+    const testNetwork = (chain ? [chain] : chainsInText(ctx.viaAgent ? ctx.prompt ?? "" : "", listedChains)).find(isTestNetwork);
+    const refusal = testNetwork ? `${chainLabel(testNetwork)} is a test network. This app trades on mainnet only, with real funds. ` : "";
+    if (testNetwork && (!ctx.viaAgent || !listedChains.length)) throw new Error(refusal.trim());
+    // Requested chain -> exact listing on that chain. No chain -> ask in the chat; elsewhere, the first on-chain listing.
+    const asset = chain ? listings.find((a) => a.chain && chainMatches(a.chain, chain!)) : (listings.find((a) => a.chain) ?? listings[0]);
 
-    if (ctx.viaAgent && !dry && listedChains.length && (!chain || !asset)) {
+    if (ctx.viaAgent && listedChains.length && (testNetwork || (!dry && (!chain || !asset)))) {
       const what = `${side} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed on: ${listedChains.join(", ")}`);
-      step("chain", "Asking you which chain to use", "done", chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
+      step("chain", "Asking you which chain to use", "done", testNetwork ? `${chainLabel(testNetwork)} is a test network` : chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
       saveDraft(user.userId, { side, symbol, amount, unit, prompt: ctx.prompt ?? "", chains: listedChains });
       emit({ type: "chains", options: listedChains.map(chainOption) });
-      const missing = chain ? `${symbol} is not available on ${chainLabel(chain)}. ` : "";
+      const missing = refusal || (chain ? `${symbol} is not available on ${chainLabel(chain)}. ` : "");
       return {
         ok: true,
-        data: { awaitingChain: true, symbol, side, chains: listedChains },
+        data: { awaitingUser: true, symbol, side, chains: listedChains },
         text: `${missing}Which chain should I use to ${what}? Pick one below, or reply with a chain name or chain ID. Nothing has been ordered yet.`,
       };
     }
     if (!asset) {
       throw new Error(`${symbol} is not available on "${chain}". Available chains for ${symbol}: ${listings.map((a) => a.chain).join(", ")}`);
     }
-    const others = listings.filter((a) => a !== asset).map((a) => a.chain);
-    step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `${asset.symbol} · ${asset.chain} · ${asset.venue}${!chain && others.length ? ` (also on: ${others.join(", ")})` : ""}`);
+    const others = listings.filter((a) => a !== asset).map((a) => a.chain || a.venue);
+    const where = asset.chain || "exchange";
+    step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `${asset.symbol} · ${where} · ${asset.venue}${!chain && others.length ? ` (also on: ${others.join(", ")})` : ""}`);
 
     if (dry) {
-      return { ok: true, text: `Dry run OK: ${side} ${amount} ${unit} of ${symbol} is tradable on ${asset.chain} (${asset.venue}). Nothing was ordered.`, data: { dryRun: true, asset } };
+      return { ok: true, text: `Dry run OK: ${side} ${amount} ${unit} of ${symbol} is tradable on ${where} (${asset.venue}). Nothing was ordered.`, data: { dryRun: true, asset } };
     }
     ctx.tradesLeft.n--;
 
@@ -142,13 +156,13 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     });
     const quote: TradeQuote = {
       quoteId: pending.id, symbol, assetClass: pending.assetClass, side: pending.side, amount: pending.amount,
-      chain: asset.chain, venue: asset.venue, expiresAt: new Date(pending.expiresAt).toISOString(), simulated: user.mock,
+      chain: asset.chain, venue: asset.venue, expiresAt: new Date(pending.expiresAt).toISOString(),
     };
     emit({ type: "quote", quote });
     return {
       ok: true,
       data: { awaitingUserSignature: true, ...quote },
-      text: `Quote ready: ${side} ${pending.amount} of ${symbol} on ${asset.chain}. NOT executed yet: the user must click Sign in the chat (quote id ${pending.id}, expires in 2 minutes). Tell the user to review the quote; do not run trade again.`,
+      text: `Quote ready: ${side} ${pending.amount} of ${symbol} on ${where}, with real funds. NOT executed yet: the user must click Sign in the chat (quote id ${pending.id}, expires in 2 minutes). Tell the user to review the quote; do not run trade again.`,
     };
   } catch (e: any) {
     step("fail", "Order could not be completed", "error", e.message);
@@ -174,46 +188,60 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
     step("sign", "Signing the wallet transaction with your signer key", "done", `${signatures.length} payload(s) signed`);
 
     step("exec", "Submitting the order for execution", "running");
-    const exec = await tm.executeOrder(user, q.orderId, signatures);
-    step("exec", "Submitting the order for execution", "done", `Status: ${exec.status}`);
-
-    let order: any = exec;
-    if (!TERMINAL.includes(exec.status)) {
-      step("settle", "Waiting for on-chain settlement", "running");
-      for (let i = 0; i < 20; i++) {
-        await sleep(2000);
-        order = await tm.getOrder(user, q.orderId);
-        if (TERMINAL.includes(order.status)) break;
+    let rec: OrderRecord = {
+      orderId: q.orderId, at: new Date().toISOString(), prompt: q.prompt, symbol: q.symbol, side: q.side, amount: q.amount,
+      chain: q.chain, venue: q.venue, status: "pending", txs: [],
+    };
+    let order: tm.GatewayOrder;
+    try {
+      order = { status: (await tm.executeOrder(user, q.orderId, signatures)).status };
+    } catch (e: any) {
+      // The request can fail after the order was submitted, so ask what happened before reporting.
+      const now = await tm.getOrder(user, q.orderId).catch(() => undefined);
+      if (!now || now.status === "initialized") {
+        await saveOrder(user.userId, applyOrder(rec, now ?? { status: "unknown" }));
+        throw new Error(`${e.message}. The outcome is unknown: check Order History before ordering again (order ${q.orderId})`);
       }
-      step("settle", "Waiting for on-chain settlement", order.status === "complete" ? "done" : "error", `Status: ${order.status}`);
-    } else if (!user.mock) {
-      order = { ...exec, ...(await tm.getOrder(user, q.orderId).catch(() => ({}))) };
+      order = now;
     }
-    if (order.status === "failed" || order.status === "canceled") throw new Error(`Order ${order.status}`);
+    step("exec", "Submitting the order for execution", "done", `Status: ${order.status}`);
+    // Recorded as soon as it is submitted, so it is in the history whatever happens next.
+    rec = applyOrder(rec, order);
+    await saveOrder(user.userId, rec);
+
+    step("settle", "Waiting for on-chain settlement", "running");
+    for (let i = 0; i < 20; i++) {
+      if (i) await sleep(2000);
+      // A failed read says nothing about the order: try again.
+      order = { ...order, ...(await tm.getOrder(user, q.orderId).catch(() => undefined)) };
+      rec = applyOrder(rec, order);
+      if (isSettled(rec)) break;
+    }
+    step("settle", "Waiting for on-chain settlement", rec.status === "complete" ? "done" : "error", `Status: ${rec.status}`);
 
     step("tx", "Fetching transaction hash", "running");
-    let hits = findTxHashes([exec, order], q.chain);
-    if (!hits.length && !user.mock) {
-      const rows = await tm.getOrgTransactions().catch(() => null);
+    if (!rec.txs.length && q.venue !== "cefi") {
+      const rows = await tm.getOrderTransactions(q.orderId).catch(() => null);
       const row = (rows?.data ?? []).find((r: any) => r.id === q.orderId);
-      hits = findTxHashes(row, q.chain);
+      if (row?.tx_hash) rec = applyOrder(rec, { ...order, tx_hash: row.tx_hash, explorer_url: row.explorer_url });
     }
-    const txs = hits.map((h) => ({ chain: h.chain || q.chain, hash: h.hash, url: explorerUrl(h.chain || q.chain, h.hash) }));
-    step("tx", "Fetching transaction hash", txs.length ? "done" : "error", txs.length ? undefined : "Gateway has not published a hash yet");
+    await saveOrder(user.userId, rec);
+    const noTx = q.venue === "cefi" ? "Exchange order: there is no on-chain transaction" : "The Gateway has not published a hash yet";
+    step("tx", "Fetching transaction hash", rec.txs.length || q.venue === "cefi" ? "done" : "error", rec.txs.length ? undefined : noTx);
 
     const result: TradeResult = {
       orderId: q.orderId, symbol: q.symbol, assetClass: q.assetClass, side: q.side, amount: q.amount,
-      status: order.status ?? "complete",
+      status: rec.status,
       executedQty: order.executed_qty != null ? String(order.executed_qty) : undefined,
-      chain: q.chain, venue: q.venue, at: new Date().toISOString(), simulated: user.mock, txs,
+      chain: q.chain, venue: q.venue, at: rec.at, failureReason: order.failure_reason ?? undefined, txs: rec.txs,
     };
-    await addOrder(user.userId, { orderId: result.orderId, at: result.at, prompt: q.prompt, symbol: q.symbol, side: q.side, amount: result.amount, status: result.status, txs });
     emit({ type: "result", result });
-    return {
-      ok: true,
-      data: result,
-      text: `Order ${result.orderId} ${result.status}: ${q.side} ${result.amount} of ${q.symbol}${result.simulated ? " (simulated)" : ""}. ${txs.length ? "Tx: " + txs.map((t) => t.url).join(", ") : "Tx hash not published yet."}`,
-    };
+    const links = rec.txs.length ? "Tx: " + rec.txs.map((t) => t.url ?? t.hash).join(", ") : `${noTx}.`;
+    const summary = `Order ${q.orderId} ${rec.status}: ${q.side} ${q.amount} of ${q.symbol}. ${links}`;
+    if (rec.status === "failed" || rec.status === "canceled") {
+      return { ok: false, data: result, text: `${summary}${result.failureReason ? ` Reason: ${result.failureReason}` : ""}` };
+    }
+    return { ok: true, data: result, text: rec.status === "complete" ? summary : `${summary} It is still settling: check Order History before ordering again.` };
   } catch (e: any) {
     step("fail", "Order could not be completed", "error", e.message);
     return fail(`Order not completed: ${e.message}`);
@@ -229,8 +257,8 @@ const confirm: Command["run"] = async (p, ctx) => {
 // ---------------------------------------------------------------- read commands
 const account: Command["run"] = async (_p, { user }) => ({
   ok: true,
-  data: { username: user.username, userId: user.userId, wallets: user.wallets, simulated: user.mock, createdAt: user.createdAt },
-  text: `${user.username}${user.mock ? " (simulation mode)" : ""} — ${user.wallets.map((w) => `${w.chain_family}: ${w.address}`).join(" · ")}`,
+  data: { username: user.username, userId: user.userId, wallets: user.wallets, createdAt: user.createdAt },
+  text: `${user.username} — ${user.wallets.map((w) => `${w.chain_family}: ${w.address}`).join(" · ")}`,
 });
 
 const balances: Command["run"] = async (_p, { user }) => {
@@ -268,15 +296,16 @@ const price: Command["run"] = async (p) => {
 
 const orders: Command["run"] = async (p, { user }) => {
   const limit = numFlag(p, "limit") ?? 10;
-  const rows = (user.orders ?? []).slice(0, limit);
-  return { ok: true, data: rows, text: rows.length ? rows.map((o) => `${o.at.slice(0, 16)} ${o.side} ${o.amount} ${o.symbol} → ${o.status} (${o.orderId})`).join("\n") : "No orders yet." };
+  const rows = (await syncOrders(user)).slice(0, limit);
+  return { ok: true, data: rows, text: rows.length ? rows.map((o) => `${o.at.slice(0, 16)} ${o.side} ${o.amount} ${o.symbol} → ${o.status} (${o.orderId})${o.txs[0] ? ` ${o.txs[0].url ?? o.txs[0].hash}` : ""}`).join("\n") : "No orders yet." };
 };
 
 const order: Command["run"] = async (p, { user }) => {
   const id = p.positionals[0];
   if (!id || !/^[A-Za-z0-9-]{6,64}$/.test(id)) return fail("Usage: order <order-id>");
-  const o: any = await tm.getOrder(user, id);
-  return { ok: true, data: o, text: `Order ${id}: ${o.status ?? "unknown"}${o.executed_qty != null ? `, executed ${o.executed_qty}` : ""}` };
+  const o = await tm.getOrder(user, id);
+  const tx = txLink(o);
+  return { ok: true, data: o, text: `Order ${id}: ${o.status ?? "unknown"}${o.executed_qty != null ? `, executed ${o.executed_qty}` : ""}${tx ? ` Tx: ${tx.url ?? tx.hash}` : ""}` };
 };
 
 /** Progressive disclosure: list / read extra files shipped with the skill (path-confined). */
@@ -299,9 +328,9 @@ const skill: Command["run"] = async (p) => {
 export const COMMANDS: Command[] = [
   {
     name: "trade", mutating: true, bool: ["dry-run"],
-    summary: "Read, check and QUOTE a market order for a stock/ETF. With no chain, the chat asks the user (other callers: first listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
+    summary: "Read, check and QUOTE a market order for a stock/ETF. With no chain, the chat asks the user (other callers: first on-chain listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
     usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME|ID] [--dry-run]",
-    examples: ["trade buy AAPL --usd 50", "trade buy AAPL --usd 50 --chain base-sepolia", "trade buy AAPL --usd 50 --chain 84532", "trade sell SPY --shares 2", "trade buy NVDA --usd 25 --dry-run"],
+    examples: ["trade buy SPY --usd 50", "trade buy AAPLC --usd 50 --chain base", "trade buy AAPLC --usd 50 --chain 8453", "trade sell TSLA --shares 2 --chain robinhood", "trade buy NVDA --usd 25 --dry-run"],
     run: trade,
   },
   {
@@ -315,7 +344,7 @@ export const COMMANDS: Command[] = [
   { name: "assets", summary: "List tradable assets on the Gateway, optionally filtered by ticker substring.", usage: "assets [QUERY] [--chain NAME] [--limit N]", examples: ["assets", "assets AA --limit 5", "assets AAPL --chain base"], run: assets },
   { name: "price", summary: "Daily-close price statistics from the True Markets Market Data API.", usage: "price SYMBOL [--days N]", examples: ["price AAPL", "price TSLA --days 90"], run: price },
   { name: "orders", summary: "Recent orders placed from this app (newest first).", usage: "orders [--limit N]", examples: ["orders --limit 5"], run: orders },
-  { name: "order", summary: "Live status of one order from the Gateway.", usage: "order <order-id>", examples: ["order 7f3c0a52-…"], run: order },
+  { name: "order", summary: "Status and transaction hash of one order, from the Gateway.", usage: "order <order-id>", examples: ["order 7f3c0a52-…"], run: order },
   { name: "skill", summary: "List or read extra skill documents (progressive disclosure).", usage: "skill [references/<file>.md]", examples: ["skill", "skill references/trading-workflows.md"], run: skill },
 ];
 

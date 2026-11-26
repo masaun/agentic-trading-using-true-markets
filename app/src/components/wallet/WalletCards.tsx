@@ -61,7 +61,7 @@ function Card({ title, address, rows, loading, actions }: {
 }
 
 /** The True Markets wallets. Loads when shown, so reopening the menu refreshes it. */
-export default function WalletCards({ wallets, onFunds }: { wallets: Account["wallets"]; onFunds?: (tab: FundsTab) => void }) {
+export default function WalletCards({ wallets, onFunds }: { wallets: Account["wallets"]; onFunds: (tab: FundsTab) => void }) {
   const { fundsVersion } = useWallet();
   const [balances, setBalances] = useState<TokenBalance[] | null>(null);
   const [err, setErr] = useState("");
@@ -93,7 +93,7 @@ export default function WalletCards({ wallets, onFunds }: { wallets: Account["wa
             address={<Address address={w.address} wallet={name} />}
             rows={balances?.filter((b) => b.wallet === w.chain_family)}
             loading={loading}
-            actions={onFunds && w.chain_family === "evm" && (
+            actions={w.chain_family === "evm" && (
               <>
                 <button className="card-action" title="Deposit funds" aria-label="Deposit funds" onClick={() => onFunds("deposit")}><Icon name="deposit" /></button>
                 <button className="card-action" title="Withdraw" aria-label="Withdraw" onClick={() => onFunds("withdraw")}><Icon name="withdraw" /></button>

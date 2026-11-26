@@ -2,14 +2,13 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { cookies } from "next/headers";
-import { isMock } from "@/app/api/truemarkets/client";
-import { DATA_DIR, getUserById, getUserByWallet } from "@/app/api/truemarkets/store";
+import { DATA_DIR, getUserByWallet } from "@/app/api/truemarkets/store";
 
 export const COOKIE = "tm_session";
 const MAX_AGE = 60 * 60 * 24 * 7;
 
-/** "wallet": proved ownership of a browser wallet. "user": username login, Simulation mode only. */
-export type Session = { kind: "wallet"; address: string } | { kind: "user"; userId: string };
+/** Proof of ownership of a browser wallet. */
+export type Session = { kind: "wallet"; address: string };
 
 let secretCache: Promise<Buffer> | undefined;
 
@@ -48,18 +47,14 @@ export async function currentSession(): Promise<Session | undefined> {
   const given = Buffer.from(signature, "base64url");
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return;
   const s = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-  if (!(s.exp > Date.now() / 1000)) return;
+  if (s.kind !== "wallet" || !(s.exp > Date.now() / 1000)) return;
   return s;
 }
 
 /** The True Markets account of the session, if it has one yet. */
 export async function currentUser() {
   const s = await currentSession();
-  if (s?.kind === "wallet") return getUserByWallet(s.address, isMock());
-  if (s?.kind === "user" && isMock()) {
-    const u = await getUserById(s.userId);
-    return u?.mock && !u.externalWallet ? u : undefined;
-  }
+  if (s) return getUserByWallet(s.address);
 }
 
 /**

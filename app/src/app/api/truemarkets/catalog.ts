@@ -1,7 +1,6 @@
-import { isMock, listAssets } from "./client";
+import { listAssets } from "./client";
 import type { Stock } from "@/components/types";
 
-const BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
 const TTL = 10 * 60_000;
 /** Suffix each issuer appends to the underlying ticker (AAPLC, AAPLX, AAPLON). */
 const SUFFIX: Record<string, RegExp> = { coinbase: /C$/, xstocks: /X$/, ondo: /ON$/ };
@@ -51,36 +50,13 @@ function bySymbol(listings: Listing[]) {
 
 const isImage = (url?: string) => !!url?.startsWith("https://");
 
-function underlying(symbol: string, issuer?: string) {
+/** Ticker of the share or fund behind a listing (AAPLX -> AAPL). */
+export function underlying(symbol: string, issuer?: string) {
   const suffix = issuer ? SUFFIX[issuer] : undefined;
   return (suffix && symbol.replace(suffix, "")) || symbol;
 }
 
-/** The simulator only knows plain tickers, so borrow name and logo from the public catalog (no key needed). */
-async function simulatedStocks(): Promise<{ stocks: Stock[]; complete: boolean }> {
-  const symbols = [...new Set((await listAssets()).map((a) => a.symbol.toUpperCase()))];
-  let catalog = new Map<string, Listing>();
-  try {
-    const res = await fetch(`${BASE}/v1/gateway/assets`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
-    if (res.ok) catalog = bySymbol((await res.json()).data ?? []);
-  } catch {
-    /* offline: tickers are listed without name and logo */
-  }
-  const stocks = symbols.map((symbol) => {
-    const matches = ["", "C", "X", "ON"].flatMap((s) => catalog.get(symbol + s) ?? []);
-    remember(symbol, matches);
-    return {
-      symbol,
-      underlying: symbol,
-      etf: matches.length ? matches.some((m) => FUND_NAME.test(m.name ?? "")) : undefined,
-      name: NAMES[symbol] ?? matches.find((m) => m.name)?.name,
-      icon: matches.find((m) => isImage(m.icon))?.icon,
-    };
-  });
-  return { stocks, complete: catalog.size > 0 };
-}
-
-async function liveStocks(): Promise<Stock[]> {
+async function loadStocks(): Promise<Stock[]> {
   const map = bySymbol(await listAssets());
   // Issuers name the same fund differently (SPY "SPDR S&P 500 ETF Trust", SPYX "SP500"): one fund name is enough.
   const funds = new Set([...map].filter(([, a]) => FUND_NAME.test(a.name ?? "")).map(([symbol, a]) => underlying(symbol, a.issuer)));
@@ -99,9 +75,9 @@ async function liveStocks(): Promise<Stock[]> {
 
 export async function listStocks(): Promise<Stock[]> {
   if (cache && cache.exp > Date.now()) return cache.stocks;
-  const { stocks, complete } = isMock() ? await simulatedStocks() : { stocks: await liveStocks(), complete: true };
+  const stocks = await loadStocks();
   stocks.sort((a, b) => a.symbol.localeCompare(b.symbol));
-  if (complete) cache = { stocks, exp: Date.now() + TTL };
+  cache = { stocks, exp: Date.now() + TTL };
   return stocks;
 }
 

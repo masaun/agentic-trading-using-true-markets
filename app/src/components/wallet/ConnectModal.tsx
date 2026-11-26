@@ -4,16 +4,27 @@ import { useEffect, useState } from "react";
 import { requestProviders, type ProviderDetail } from "./eip6963";
 import { walletError } from "./evm";
 import Modal from "./Modal";
-import { useWallet } from "./WalletContext";
+import RegistryLink from "./RegistryLink";
+import { api, useWallet } from "./WalletContext";
+import type { RegistryInfo } from "@/components/types";
 
 /** Choose a wallet and sign in, then create the True Markets wallet linked to it. */
 export default function ConnectModal({ onClose }: { onClose: () => void }) {
-  const { address, account, providers, mock, login, createAccount, openFunds, logout } = useWallet();
+  const { address, account, providers, configured, login, createAccount, openFunds, logout } = useWallet();
   const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
 
   // Catches wallets that were not ready when the page loaded.
   useEffect(requestProviders, []);
+
+  /** Whether creating the account is followed by a Base transaction, so the user can be told beforehand. */
+  const [recorded, setRecorded] = useState(false);
+  useEffect(() => {
+    if (!address || account) return;
+    let stale = false;
+    api<RegistryInfo>("/api/registry").then((r) => { if (!stale) setRecorded(r.status === "no-account"); }).catch(() => {});
+    return () => { stale = true; };
+  }, [address, account]);
 
   async function run(label: string, action: () => Promise<void>) {
     setBusy(label); setErr("");
@@ -60,10 +71,16 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
         <div className="addr">{address}</div>
         <div className="note">
           True Markets creates a Solana and an EVM wallet linked to this address. Deposits come from this wallet and withdrawals return to it.
-          {mock && " Simulation mode: the new wallets are fake."}
+          {" "}Both are real mainnet wallets.
         </div>
+        {recorded && (
+          <div className="note">
+            Your wallet then asks you to confirm one transaction on Base (network fee in ETH). It publicly links this address to the new wallets, and that history cannot be erased. You can reject it and link later.
+          </div>
+        )}
+        {!configured && <div className="err">The server has no True Markets credentials, so wallets cannot be created yet.</div>}
         {err && <div className="err" role="alert">{err}</div>}
-        <button className="btn" disabled={!!busy} onClick={() => run("create", createAccount)}>{busy ? "Creating…" : "Create True Markets wallet"}</button>
+        <button className="btn" disabled={!!busy || !configured} onClick={() => run("create", createAccount)}>{busy ? "Creating…" : "Create True Markets wallet"}</button>
         <button className="btn ghost" disabled={!!busy} onClick={logout}>Disconnect</button>
       </Modal>
     );
@@ -75,7 +92,7 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
         <div key={w.address}><span className="badge">{w.chain_family}</span><div className="addr">{w.address}</div></div>
       ))}
       <div className="note">Linked to {address}</div>
-      {mock && <div className="note">⚠ Simulation mode: these addresses are fake. Never send real funds to them.</div>}
+      <RegistryLink />
       <button className="btn" onClick={() => { onClose(); openFunds("deposit"); }}>Deposit funds</button>
       <button className="btn ghost" onClick={onClose}>Done</button>
     </Modal>

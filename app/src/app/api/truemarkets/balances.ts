@@ -1,8 +1,7 @@
 import type { TokenBalance } from "@/components/types";
 import { evmChain } from "./chains";
 import * as tm from "./client";
-import { KNOWN_CHAINS, normalizeChain } from "./explorer";
-import { latestQuotes } from "./market";
+import { KNOWN_CHAINS, isTestNetwork, normalizeChain } from "./explorer";
 import { STABLES } from "./portfolio";
 import type { StoredUser } from "./store";
 
@@ -15,14 +14,8 @@ function walletOf(chain: string): TokenBalance["wallet"] {
 
 const key = (symbol: unknown, chain: unknown) => `${symbol}@${chain}`.toLowerCase();
 
-/** USD price per balance: the Gateway's own for live accounts, public daily closes in Simulation mode. A price that
- *  cannot be read is left out rather than failing the balances. */
-async function pricer(user: StoredUser, rows: any[]) {
-  if (user.mock) {
-    const symbols = [...new Set(rows.map((b) => String(b.symbol)).filter((s) => !STABLES.has(s)))];
-    const quotes = symbols.length ? await latestQuotes(symbols).catch(() => undefined) : undefined;
-    return (b: any) => (STABLES.has(b.symbol) ? 1 : quotes?.[b.symbol]?.price);
-  }
+/** USD price per balance: the Gateway's own. A price that cannot be read is left out rather than failing the balances. */
+async function pricer(user: StoredUser) {
   const portfolio = await tm.getGatewayPortfolio(user).catch(() => undefined);
   const prices = new Map<string, number>(
     ((portfolio?.balances ?? []) as any[]).flatMap((b): [string, number][] => (Number(b.price) > 0 ? [[key(b.symbol, b.chain ?? b.venue), Number(b.price)]] : [])),
@@ -30,10 +23,11 @@ async function pricer(user: StoredUser, rows: any[]) {
   return (b: any) => prices.get(key(b.symbol, b.chain ?? b.venue)) ?? (b.stable || STABLES.has(b.symbol) ? 1 : undefined);
 }
 
-/** Non-zero token balances, from the Gateway or, in Simulation mode, from the order and funds history. */
+/** Non-zero mainnet token balances, from the Gateway. */
 export async function tokenBalances(user: StoredUser): Promise<TokenBalance[]> {
-  const rows: any[] = (((await tm.getBalances(user)).data ?? []) as any[]).filter((b) => Number(b.total ?? b.available) > 0);
-  const price = await pricer(user, rows);
+  const rows: any[] = (((await tm.getBalances(user)).data ?? []) as any[])
+    .filter((b) => Number(b.total ?? b.available) > 0 && !isTestNetwork(b.chain ?? ""));
+  const price = await pricer(user);
   return rows
     .map((b): TokenBalance => {
       const chain = String((b.venue === "cefi" ? "" : b.chain) || b.venue || "unknown");

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { formatUnits, getAddress, type Hex } from "viem";
 import type { DepositAsset, FundsOverview } from "@/components/types";
 import { chainId, sendDeposit, walletBalance, walletError, waitForReceipt } from "./evm";
-import { api, useWallet } from "./WalletContext";
+import { useWallet } from "./WalletContext";
 
 interface Sent { hash: Hex; url?: string; status: "waiting" | "success" | "reverted" | "pending" }
 
@@ -17,13 +17,12 @@ const STATUS = {
 
 export default function DepositForm({ overview, onBusy }: { overview: FundsOverview; onBusy: (busy: boolean) => void }) {
   const { wallet, openConnect, logout, fundsChanged } = useWallet();
-  const { simulated, depositAssets, depositAddress } = overview;
+  const { depositAssets, depositAddress } = overview;
   const [assetId, setAssetId] = useState(depositAssets[0]?.assetId ?? "");
   const [amount, setAmount] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
   const [sent, setSent] = useState<Sent | null>(null);
-  const [done, setDone] = useState("");
   const [held, setHeld] = useState("");
   const asset = depositAssets.find((a) => a.assetId === assetId);
   const owner = getAddress(overview.wallet);
@@ -43,17 +42,9 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
 
   async function deposit(e: React.FormEvent) {
     e.preventDefault();
-    setErr(""); setDone(""); setSent(null);
+    setErr(""); setSent(null);
     onBusy(true);
     try {
-      if (simulated) {
-        setBusy("Depositing…");
-        await api("/api/funds/deposit", { amount });
-        setDone(`Added ${amount} simulated USDC to your True Markets wallet.`);
-        setAmount("");
-        fundsChanged();
-        return;
-      }
       await send(asset!);
     } catch (e) {
       setErr(walletError(e));
@@ -64,7 +55,7 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
 
   async function send(asset: DepositAsset) {
     setBusy("Confirm in your wallet…");
-    const hash = await sendDeposit(wallet!.provider, { asset, owner, to: getAddress(depositAddress!), amount });
+    const hash = await sendDeposit(wallet!.provider, { asset, owner, to: getAddress(depositAddress), amount });
     const url = asset.evm.explorer ? `${asset.evm.explorer}/tx/${hash}` : undefined;
     setSent({ hash, url, status: "waiting" });
     setAmount("");
@@ -75,7 +66,7 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
     if (status === "success") fundsChanged();
   }
 
-  if (!simulated && !wallet) {
+  if (!wallet) {
     return (
       <>
         <div className="note">The wallet you signed in with was not found in this browser. Enable it and reload, or sign in again.</div>
@@ -83,19 +74,15 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
       </>
     );
   }
-  if (!simulated && !depositAssets.length) return <div className="empty">No depositable assets are listed right now.</div>;
+  if (!depositAssets.length) return <div className="empty">No depositable assets are listed right now.</div>;
 
   return (
     <form className="funds-form" onSubmit={deposit}>
       <label>
         Asset and network
-        {simulated ? (
-          <select className="input" disabled><option>USDC (simulated)</option></select>
-        ) : (
-          <select className="input" value={assetId} disabled={!!busy} onChange={(e) => { setAssetId(e.target.value); setErr(""); }}>
-            {depositAssets.map((a) => <option key={a.assetId} value={a.assetId}>{a.symbol} on {a.evm.name}</option>)}
-          </select>
-        )}
+        <select className="input" value={assetId} disabled={!!busy} onChange={(e) => { setAssetId(e.target.value); setErr(""); }}>
+          {depositAssets.map((a) => <option key={a.assetId} value={a.assetId}>{a.symbol} on {a.evm.name}</option>)}
+        </select>
       </label>
       <label>
         Amount
@@ -104,11 +91,10 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
       {held && <div className="note">In your wallet: {held} {asset!.symbol}</div>}
       <dl className="funds-route">
         <dt>From (your wallet)</dt><dd className="addr">{overview.wallet}</dd>
-        <dt>To (True Markets wallet)</dt><dd className="addr">{depositAddress ?? "Simulated balance"}</dd>
+        <dt>To (True Markets wallet)</dt><dd className="addr">{depositAddress}</dd>
       </dl>
-      {!simulated && <div className="note">Real funds on {asset?.evm.name}. Your wallet pays the network fee.</div>}
+      <div className="note">Real funds on {asset?.evm.name}. Your wallet pays the network fee.</div>
       {err && <div className="err" role="alert">{err}</div>}
-      {done && <div className="reply" role="status">{done}</div>}
       {sent && (
         <div className="reply" role="status">
           <div className={sent.status === "reverted" ? "err" : undefined}>{STATUS[sent.status]}</div>

@@ -11,8 +11,8 @@ const MAX_TURNS = 6;
 const LLM_LABEL = "Understanding your request with NEAR AI (confidential inference)";
 const QUOTE_READY = "Here is your quote. Review it and click Sign to execute, or Cancel.";
 
-/** `trade` stopped to ask the user for a chain. Only the user can answer, so the run ends there. */
-const awaitingChain = (r: CmdResult) => (r.data as { awaitingChain?: boolean } | undefined)?.awaitingChain === true;
+/** `trade` stopped to ask the user for a chain or an exact symbol. Only the user can answer, so the run ends there. */
+const awaitingUser = (r: CmdResult) => (r.data as { awaitingUser?: boolean } | undefined)?.awaitingUser === true;
 
 /**
  * The internal agent: an LLM that has read agent-skills/SKILL.md and drives the platform
@@ -30,11 +30,11 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   const draft = takeDraft(user.userId);
   const answer = chainAnswer(prompt, draft?.chains);
   if (answer) {
-    if (!draft) return emit({ type: "reply", text: "No order is waiting for a chain. Send the full order, e.g. “Buy $50 of AAPL on Base”." });
+    if (!draft) return emit({ type: "reply", text: "No order is waiting for a chain. Send the full order, e.g. “Buy $50 of AAPLC on Base”." });
     step("answer", "Reading your chain choice", "done", chainLabel(answer));
     const flag = draft.unit === "shares" ? "--shares" : "--usd";
     const r = await execute(["trade", draft.side, draft.symbol, flag, String(draft.amount)], { ...ctx, prompt: draft.prompt, chosenChain: answer });
-    return emit({ type: "reply", text: r.ok && !awaitingChain(r) ? QUOTE_READY : r.text });
+    return emit({ type: "reply", text: r.ok && !awaitingUser(r) ? QUOTE_READY : r.text });
   }
 
   if (!process.env.NEAR_AI_API_KEY) {
@@ -50,7 +50,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     const flag = intent.unit === "shares" ? "--shares" : "--usd";
     // `trade` reads the chain from the prompt itself.
     const r = await execute(`trade ${intent.side} ${intent.symbol} ${flag} ${intent.amount}`, ctx);
-    return emit({ type: "reply", text: r.ok && !awaitingChain(r) ? QUOTE_READY : r.text });
+    return emit({ type: "reply", text: r.ok && !awaitingUser(r) ? QUOTE_READY : r.text });
   }
 
   const messages: ChatMsg[] = [
@@ -75,7 +75,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     step(`cmd${turn}`, `tmcli ${t.command}`, "running");
     const r = await execute(t.command, ctx);
     step(`cmd${turn}`, `tmcli ${t.command}`, r.ok ? "done" : "error", r.ok ? undefined : r.text);
-    if (awaitingChain(r)) return emit({ type: "reply", text: r.text });
+    if (awaitingUser(r)) return emit({ type: "reply", text: r.text });
     // Command output is untrusted data: label it and cap its size before it re-enters the prompt.
     messages.push({ role: "assistant", content });
     messages.push({

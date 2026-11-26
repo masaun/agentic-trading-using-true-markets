@@ -56,14 +56,14 @@ export async function loadSkillPrompt(): Promise<string> {
 /** Validate untrusted model output: never pass it on unchecked. */
 export function sanitize(raw: any): TradeIntent {
   if (raw?.action !== "trade") {
-    return { action: "chat", reply: typeof raw?.reply === "string" ? raw.reply.slice(0, 600) : "I can buy or sell stocks and ETFs. Try “Buy $50 of AAPL”." };
+    return { action: "chat", reply: typeof raw?.reply === "string" ? raw.reply.slice(0, 600) : "I can buy or sell stocks and ETFs. Try “Buy $50 of SPY”." };
   }
   const side = raw.side === "sell" ? "sell" : raw.side === "buy" ? "buy" : undefined;
   const symbol = typeof raw.symbol === "string" && /^[A-Za-z0-9.\-]{1,12}$/.test(raw.symbol) ? raw.symbol.toUpperCase() : undefined;
   const amount = Number(raw.amount);
   const unit = raw.unit === "shares" ? "shares" : "usd";
   if (!side || !symbol || !Number.isFinite(amount) || amount <= 0) {
-    return { action: "chat", reply: "I need a side (buy/sell), a ticker and a positive amount, e.g. “Buy $50 of AAPL”." };
+    return { action: "chat", reply: "I need a side (buy/sell), a ticker and a positive amount, e.g. “Buy $50 of SPY”." };
   }
   return { action: "trade", side, symbol, amount, unit };
 }
@@ -71,7 +71,7 @@ export function sanitize(raw: any): TradeIntent {
 /** Offline fallback when NEAR_AI_API_KEY is not configured. */
 export function parseHeuristic(prompt: string): TradeIntent {
   const m = prompt.match(/\b(buy|sell)\b[^A-Za-z0-9$]*(?:([\d.,]+)\s*shares?\s+(?:of\s+)?|\$?\s*([\d.,]+)\s*(?:usd|dollars?|usdc)?\s*(?:worth\s+)?(?:of\s+)?)\$?([A-Za-z.]{1,6})\b/i);
-  if (!m) return { action: "chat", reply: "I can buy or sell stocks and ETFs. Try “Buy $50 of AAPL”." };
+  if (!m) return { action: "chat", reply: "I can buy or sell stocks and ETFs. Try “Buy $50 of SPY”." };
   const shares = /shares?/i.test(m[0]);
   return sanitize({
     action: "trade",

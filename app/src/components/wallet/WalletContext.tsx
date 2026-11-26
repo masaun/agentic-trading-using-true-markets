@@ -7,6 +7,7 @@ import ConnectModal from "./ConnectModal";
 import FundsModal from "./FundsModal";
 import { useWalletProviders, type ProviderDetail } from "./eip6963";
 import { chainId, requestAccount, signMessage } from "./evm";
+import { useRegistryLink, type RegistryLinks } from "./useRegistryLink";
 
 /** The chosen wallet's rdns, to find it again after a reload. */
 const LAST = "tm.wallet";
@@ -16,7 +17,8 @@ export type FundsTab = "deposit" | "withdraw";
 interface WalletState {
   /** False until the server has said who is signed in. */
   ready: boolean;
-  mock: boolean;
+  /** False when the server lacks True Markets credentials, so accounts and orders cannot work. */
+  configured: boolean;
   /** Address of the signed-in browser wallet. */
   address: Address | null;
   /** True Markets account, once created. */
@@ -26,6 +28,8 @@ interface WalletState {
   wallet: ProviderDetail | null;
   /** Changes after every deposit or withdrawal, so balances can be reloaded. */
   fundsVersion: number;
+  /** On-chain record (Base) of which True Markets wallets belong to the signed-in wallet. */
+  registry: RegistryLinks;
   /** Connects the wallet, then signs in with it. Throws with the wallet's or the server's reason. */
   login: (detail: ProviderDetail) => Promise<void>;
   logout: () => Promise<void>;
@@ -50,11 +54,11 @@ export async function api<T>(url: string, body?: unknown, method = body === unde
   return j;
 }
 
-interface SessionResponse { wallet: Address | null; user: Account | null; mock: boolean }
+interface SessionResponse { wallet: Address | null; user: Account | null; configured: boolean }
 
 export function WalletProvider({ children }: { children: React.ReactNode }) {
   const providers = useWalletProviders();
-  const [session, setSession] = useState<SessionResponse>({ wallet: null, user: null, mock: false });
+  const [session, setSession] = useState<SessionResponse>({ wallet: null, user: null, configured: true });
   const [ready, setReady] = useState(false);
   const [rdns, setRdns] = useState<string | null>(null);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -64,6 +68,8 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const wallet = (address && providers.find((p) => p.info.rdns === rdns)) || null;
   /** True while signing in, when the wallet's account events are expected. */
   const signingIn = useRef(false);
+  const registry = useRegistryLink();
+  const { link } = registry;
 
   useEffect(() => {
     setRdns(localStorage.getItem(LAST));
@@ -97,7 +103,9 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   const createAccount = useCallback(async () => {
     const result = await api<SessionResponse>("/api/account", {});
     setSession(result);
-  }, []);
+    // Not awaited: the account exists whether or not the user confirms the Base transaction.
+    if (result.user && result.wallet) void link(result.user.userId, result.wallet, wallet?.provider);
+  }, [link, wallet]);
 
   // The session belongs to one address: end it when the wallet moves to another account or revokes access.
   useEffect(() => {
@@ -113,12 +121,12 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, [wallet, address, logout]);
 
   const value = useMemo<WalletState>(() => ({
-    ready, mock: session.mock, address, account: session.user, providers, wallet, fundsVersion,
+    ready, configured: session.configured, address, account: session.user, providers, wallet, fundsVersion, registry,
     login, logout, createAccount,
     openConnect: () => setConnectOpen(true),
     openFunds: setFunds,
     fundsChanged: () => setFundsVersion((v) => v + 1),
-  }), [ready, session, address, providers, wallet, fundsVersion, login, logout, createAccount]);
+  }), [ready, session, address, providers, wallet, fundsVersion, registry, login, logout, createAccount]);
 
   return (
     <Context.Provider value={value}>

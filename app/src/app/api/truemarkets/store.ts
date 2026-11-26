@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import type { TxLink } from "@/components/types";
 import type { SignerKeypair } from "./signing";
 
 export interface Wallet {
@@ -15,16 +16,10 @@ export interface OrderRecord {
   side: string;
   amount: string;
   status: string;
-  txs: { chain: string; hash: string; url: string }[];
-}
-
-/** A simulated deposit or withdrawal (live ones are on-chain and show up in Gateway balances). */
-export interface FundsRecord {
-  id: string;
-  at: string;
-  type: "deposit" | "withdraw";
-  /** USDC. */
-  amount: number;
+  chain?: string;
+  /** "defi" orders settle on-chain; "cefi" (exchange) orders have no transaction hash. */
+  venue?: string;
+  txs: TxLink[];
 }
 
 export interface StoredUser {
@@ -33,13 +28,11 @@ export interface StoredUser {
   externalRefId: string;
   /** True Markets wallets of this user. */
   wallets: Wallet[];
-  /** Browser wallet (EIP-6963) that owns this account. Absent on username-only simulation accounts. */
-  externalWallet?: string;
+  /** Browser wallet (EIP-6963) that owns this account. */
+  externalWallet: string;
   signer: SignerKeypair;
   createdAt: string;
-  mock: boolean;
   orders: OrderRecord[];
-  funds?: FundsRecord[];
 }
 
 /**
@@ -81,20 +74,14 @@ export function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
 
 const readAll = () => readJson<StoredUser>(USERS);
 
-/** Wallet accounts are keyed apart from usernames (which cannot contain ":"), per mode. */
-const walletKey = (address: string, mock: boolean) => `wallet:${address.toLowerCase()}:${mock ? "sim" : "live"}`;
-const keyOf = (u: StoredUser) => (u.externalWallet ? walletKey(u.externalWallet, u.mock) : u.username.toLowerCase());
+/**
+ * The ":live" suffix keeps accounts stored by earlier versions. Their other records (simulated accounts, keyed
+ * "…:sim" or by username) are left in the file and never read.
+ */
+const walletKey = (address: string) => `wallet:${address.toLowerCase()}:live`;
 
-export async function getUserByName(username: string) {
-  return (await readAll())[username.toLowerCase()];
-}
-
-export async function getUserById(userId: string) {
-  return Object.values(await readAll()).find((u) => u.userId === userId);
-}
-
-export async function getUserByWallet(address: string, mock: boolean) {
-  return (await readAll())[walletKey(address, mock)];
+export async function getUserByWallet(address: string) {
+  return (await readAll())[walletKey(address)];
 }
 
 /** Read-modify-write of one user under the store lock. */
@@ -111,17 +98,19 @@ async function updateUser(userId: string, fn: (u: StoredUser) => void) {
 export async function saveUser(u: StoredUser) {
   await withLock("users", async () => {
     const all = await readAll();
-    all[keyOf(u)] = u;
+    all[walletKey(u.externalWallet)] = u;
     await writeJson(USERS, all);
   });
 }
 
-export async function addOrder(userId: string, rec: OrderRecord) {
-  await updateUser(userId, (u) => { u.orders = [rec, ...(u.orders ?? [])].slice(0, 100); });
-}
-
-export async function addFunds(userId: string, rec: FundsRecord) {
-  await updateUser(userId, (u) => { u.funds = [rec, ...(u.funds ?? [])]; });
+/** Adds an order to the history, or replaces the stored one with the same id. */
+export async function saveOrder(userId: string, rec: OrderRecord) {
+  await updateUser(userId, (u) => {
+    const orders = u.orders ?? [];
+    u.orders = orders.some((o) => o.orderId === rec.orderId)
+      ? orders.map((o) => (o.orderId === rec.orderId ? rec : o))
+      : [rec, ...orders].slice(0, 100);
+  });
 }
 
 /**
@@ -143,6 +132,6 @@ export async function setPendingSigner(externalRefId: string, signer: SignerKeyp
 
 /** Never send signer material to the browser. */
 export function publicUser(u: StoredUser) {
-  const { signer: _s, funds: _f, ...rest } = u;
+  const { signer: _s, ...rest } = u;
   return rest;
 }
