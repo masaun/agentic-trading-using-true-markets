@@ -25,7 +25,7 @@ const KINDS: { id: HoldingKind; label: string }[] = [
   { id: "etf", label: "ETFs" },
   { id: "other", label: "Other" },
 ];
-/** Holdings worth less than this are "dust". */
+/** Holdings worth less than this are "dust". Cash, stocks and ETFs are never treated as dust. */
 const DUST = 1;
 
 const money = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US", { style: "currency", currency: "USD" }));
@@ -114,7 +114,8 @@ export default function Portfolio({ account, onSelect }: {
   const allocated = byKind.reduce((a, k) => a + k.value, 0);
 
   const sorted = [...(view?.holdings ?? [])].sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
-  const rows = sorted.filter((h) => !hideDust || h.kind === "cash" || h.value === undefined || h.value >= DUST);
+  // A small position (a $1 order is worth under $1 after the spread) must stay visible, so only "other" tokens can be dust.
+  const rows = sorted.filter((h) => !hideDust || h.kind !== "other" || h.value === undefined || h.value >= DUST);
 
   const placeholder = (title: string, text: string) => (
     <div className="pf-placeholder">
@@ -201,7 +202,7 @@ export default function Portfolio({ account, onSelect }: {
           ))}
           <div className="spacer" />
           {tab === "balances" && (
-            <label title={`Hide holdings worth less than ${money(DUST)}`}>
+            <label title={`Hide other tokens worth less than ${money(DUST)}. Cash, stocks and ETFs are always shown.`}>
               <input type="checkbox" checked={hideDust} onChange={(e) => setHideDust(e.target.checked)} /> Hide Dust
             </label>
           )}
