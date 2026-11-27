@@ -8,6 +8,9 @@ export interface ChatMsg {
   content: string;
 }
 
+/** Output budget of one turn. A reasoning model spends it on its reasoning too, before it writes the answer. */
+const MAX_TOKENS = 4096;
+
 /** Confidential inference through NEAR AI Cloud (TEE-backed, OpenAI-compatible). Returns the raw text. */
 export async function nearChat(messages: ChatMsg[]): Promise<string> {
   const base = process.env.NEAR_AI_BASE_URL ?? "https://cloud-api.near.ai/v1";
@@ -20,13 +23,18 @@ export async function nearChat(messages: ChatMsg[]): Promise<string> {
     body: JSON.stringify({
       model: process.env.NEAR_AI_MODEL ?? "zai-org/GLM-5.1-FP8",
       temperature: 0,
-      max_tokens: 600,
+      max_tokens: MAX_TOKENS,
       messages,
     }),
   });
   if (!res.ok) throw new Error(`NEAR AI ${res.status}: ${(await res.text()).slice(0, 200)}`);
   const data = await res.json();
-  return data.choices?.[0]?.message?.content ?? "";
+  const choice = data.choices?.[0];
+  const content: string = choice?.message?.content ?? "";
+  if (!content.trim()) {
+    throw new Error(choice?.finish_reason === "length" ? `NEAR AI used all ${MAX_TOKENS} output tokens before answering` : "NEAR AI returned an empty answer");
+  }
+  return content;
 }
 
 export type AgentTurn = { command: string } | { reply: string };

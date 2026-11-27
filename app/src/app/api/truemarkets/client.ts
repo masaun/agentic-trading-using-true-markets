@@ -196,9 +196,9 @@ export interface OrderRequest {
   side: "buy" | "sell";
 }
 
-/** Prices an order without creating one. */
-export async function getQuote(body: Pick<OrderRequest, "asset_id" | "qty" | "qty_unit" | "side">): Promise<MarketQuote> {
-  return call("/v1/gateway/quotes", { method: "POST", body });
+/** Prices an order without creating one. The Gateway answers an org token with 401 unless it names the user. */
+export async function getQuote(user: StoredUser, body: Pick<OrderRequest, "asset_id" | "qty" | "qty_unit" | "side">): Promise<MarketQuote> {
+  return call("/v1/gateway/quotes", { method: "POST", onBehalfOf: user.userId, body });
 }
 
 /**

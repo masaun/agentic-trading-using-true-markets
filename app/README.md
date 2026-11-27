@@ -19,19 +19,19 @@ flowchart LR
   end
   subgraph S["Next.js server"]
     R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /policy, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
-    A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
+    A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply<br/>swap request: symbol lookup and reply, no trade"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, policy, assets, price, orders, order"]
     P["Trading policy<br/>api/policy<br/>rules, Base record, 24-hour usage"]
     T["True Markets client<br/>config.ts, signing.ts, client.ts, orders.ts, chains.ts, explorer.ts"]
     U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes<br/>policies only without a registry")]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
-  G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>orders, execution, tx_hash"]
+  G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>quotes, orders, execution, tx_hash"]
   E["Mainnet block explorers<br/>Basescan, Solscan, Blockscout, ..."]
   M["True Markets Market Data API<br/>candles for the price chart (1h to 1 year)"]
   UI -- HTTP --> R --> A
-  A -- intent --> N
-  A -- command --> K --> T -- HTTPS --> G
+  A -- "intent, up to 4,096 output tokens a turn" --> N
+  A -- command --> K --> T -- "HTTPS, user calls add TM-On-Behalf-Of" --> G
   CLI["tmcli (terminal / external agents)"] -- POST --> R
   R -- /agent/agent-skills --> K
   R -- "/policy: read, prepare a save" --> P
@@ -55,12 +55,12 @@ flowchart LR
 | --- | --- |
 | Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Policy page, Connect Wallet |
 | Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm`, `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/portfolio`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
-| Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
+| Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. A [swap request](#swaps) gets a reply and no trade |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
 | Trading policy | Per-user rules for orders, recorded on Base (or in the user store without a registry) and enforced at quote and at Sign. See [Trading policy](#trading-policy) |
-| True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
+| True Markets client | ES256 org token, `TM-On-Behalf-Of` on user calls (quotes included), P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
-| True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
+| True Markets Gateway | Accounts and wallets, assets, quotes, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
 | Wallet registry (Base mainnet) | [Solidity contract](../contracts/README.md) linking a connected wallet to its True Markets wallets and holding its trading policy. See [Wallet link on Base](#wallet-link-on-base) |
 
@@ -73,8 +73,21 @@ True Markets provides everything on the trading side of the app: user accounts a
 | Credential | Held by | How it is used |
 | --- | --- | --- |
 | Organization API key (`TM_API_KEY_ID`, `TM_API_PRIVATE_KEY`; [format](#api-key-setup)) | Server environment | Signs `{key_id}.{timestamp}` with ES256 to obtain an org token. The token is cached for 55 minutes and sent as `Authorization: Bearer` |
-| `TM-On-Behalf-Of` header | Set per request | Carries the Gateway user id, so orders, balances and portfolio apply to that chat user's wallets |
+| `TM-On-Behalf-Of` header | Set per request | Carries the Gateway user id, so quotes, orders, balances and portfolio apply to that chat user's wallets |
 | User signer key (P-256, one per user) | Server user store (`.data/users.json`) | The public key is registered when the account is created. After the user clicks **Sign**, the private key stamps each payload returned with the quote ([signing.ts](src/app/api/truemarkets/signing.ts)) |
+
+### Which calls name the user
+
+An org token alone does not say whose account a request is for. User calls add `TM-On-Behalf-Of: <user_id>` ([client.ts](src/app/api/truemarkets/client.ts)).
+
+| Calls | `TM-On-Behalf-Of` | Note |
+| --- | --- | --- |
+| Quotes | Sent | Checked on the live API on 2026-11-27: `401 unauthorized` without the header, `200` with it. The [published spec](https://docs.truemarkets.co/openapi/gateway.yaml) does not list the header for this route |
+| Orders: create, list, read, execute | Sent | |
+| Transfers: create, read, execute | Sent | |
+| Balances and portfolio | Sent | |
+| Asset catalog | Not sent | Public, no token |
+| Auth token, organization users, organization transactions | Not sent | Not made for one user |
 
 ### API key setup
 
@@ -122,7 +135,7 @@ TM_API_PRIVATE_KEY='{
 | Gateway | `POST /v1/gateway/transfers/{id}/execute`, `GET /v1/gateway/transfers/{id}` | Submit the signatures, then poll while `pending` | [funds.ts](src/app/api/truemarkets/funds.ts) |
 | Gateway | `GET /v1/gateway/assets` (no key) | Tradable listings per chain for `trade` and `assets`; test network listings are dropped | [client.ts](src/app/api/truemarkets/client.ts) |
 | Gateway | `GET /v1/gateway/assets` (no key) | Stock/ETF names, logos, listing descriptions and circulating token supply | [catalog.ts](src/app/api/truemarkets/catalog.ts), [markets.ts](src/app/api/truemarkets/markets.ts) |
-| Gateway | `POST /v1/gateway/quotes` | Convert and value an order given in shares (buy or sell) or dollars (sell) | [client.ts](src/app/api/truemarkets/client.ts), [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) (`sizeOrder`) |
+| Gateway | `POST /v1/gateway/quotes` | Convert and value an order given in shares (buy or sell) or dollars (sell), on behalf of the user | [client.ts](src/app/api/truemarkets/client.ts), [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) (`sizeOrder`) |
 | Gateway | `POST /v1/gateway/orders` | Create an on-chain market order (`venue: "defi"`, `qty` as a string) and receive its quote and the payloads to sign. Nothing executes yet | [client.ts](src/app/api/truemarkets/client.ts) |
 | Gateway | `GET /v1/gateway/orders?limit=100&cursor=` | The last 24 hours of orders, for the policy's 24-hour limits | [usage.ts](src/app/api/policy/usage.ts) |
 | Gateway | `POST /v1/gateway/orders/{id}/execute` | Submit the signatures (`auth_type: "api_key"`). The answer carries only a status | [client.ts](src/app/api/truemarkets/client.ts) |
@@ -139,9 +152,9 @@ Calls that need credentials fail with a message naming the empty settings. Publi
 
 | Step | Triggered by | True Markets calls |
 | --- | --- | --- |
-| 1 Read | The user's prompt | None (NEAR AI turns it into a `trade` command) |
+| 1 Read | The user's prompt | None (NEAR AI turns it into a `trade` command; for a [swap](#swaps) it runs `assets`, which calls `GET /v1/gateway/assets`, and only replies) |
 | 2 Check | `trade` | The [trading policy](#trading-policy) first (read from Base; `GET /v1/gateway/orders` if it has a 24-hour limit), then `GET /v1/gateway/assets` to find the listing on the chosen chain. In the chat, with no chain chosen, it asks and stops here; the answer runs step 2 again |
-| 3 Quote | `trade` | `POST /v1/gateway/quotes` if the order needs [sizing](#order-sizing-and-venue), then `POST /v1/gateway/orders`; the app holds the payloads for 2 minutes |
+| 3 Quote | `trade` | `POST /v1/gateway/quotes` ([on behalf of the user](#which-calls-name-the-user)) if the order needs [sizing](#order-sizing-and-venue), then `POST /v1/gateway/orders`; the app holds the payloads for 2 minutes |
 | 4 Sign | The user clicks **Sign** | The policy and usage are read again, then payloads are stamped on the server. **Cancel** discards the quote without calling execute |
 | 5 Settle | After signing | `POST .../execute`, then `GET /v1/gateway/orders/{id}` every 2 seconds (up to 20 times), plus the organization transactions list if no tx hash was found |
 
@@ -158,6 +171,51 @@ The app places on-chain spot market orders only ([commands.ts](src/app/api/agent
 | A DeFi sell is sized with `qty_unit: "base"` | A dollar sell is converted to the quoted token quantity |
 | Spot chains: `solana`, `base`, `robinhood`, `hypercore-spot` | The Policy page offers these four |
 | `asset_class` is `stock` or `crypto` | The policy uses these two. The quote card's **ETF** label comes from the listing's name |
+
+### Swaps
+
+The Gateway's [order request](https://docs.truemarkets.co/openapi/gateway.yaml) names one asset and no destination asset, so the app has no swap. The user sends two orders.
+
+```mermaid
+flowchart TD
+  P["Chat prompt"] --> Q{"Exchange one asset<br/>for another?"}
+  Q -- no --> O["Handled as usual"]
+  Q -- yes --> L["assets TICKER for each side<br/>(--chain if named), never trade"]
+  L --> R["Reply with the two orders:<br/>listed symbols, buy amount left open"]
+  R --> S["User sends the sell, signs,<br/>waits until it is complete"]
+  S --> B["User fills in the amount,<br/>sends the buy, signs"]
+```
+
+| Request | Internal agent (NEAR AI) | Local parser (no `NEAR_AI_API_KEY`) |
+| --- | --- | --- |
+| `Sell 2 shares of NVDAC for TSLA` | Runs no `trade`, not even for the sell. Replies with the two orders | Reads only the sell and ignores `for TSLA` |
+| `Sell $25 of NVDAC for TSLA` | The same | Reads a $25 sell and ignores `for TSLA` |
+| `Swap NVDAC into TSLA` | The same | Not read as an order. Replies with an example order |
+| `Sell 2 shares of NVDAC for USDC` (or `for USD`) | Ordinary sell | Ordinary sell |
+
+#### What the reply contains
+
+The suggested messages are meant to be sent as they are, apart from the buy amount.
+
+| Part | Rule | For `Sell $0.0003 of NVIDIA for TSLA on Base` |
+| --- | --- | --- |
+| Symbols | A company name becomes its ticker, then `assets` finds the listed symbol for each side. If several fit, the user chooses | `NVDAC`, `TSLAC` |
+| Sell amount | A dollar amount under $0.01, or with more than 2 decimals, is not repeated. The user is asked whether they meant that number of shares | `Sell 0.0003 shares of NVDAC on Base` |
+| Buy amount | Never copied from the sell: the proceeds are unknown until it completes | `Buy $AMOUNT of TSLAC on Base` |
+| Chain | Kept if the user named one. None is added | Base |
+
+#### Listed symbols
+
+Public catalog on 2026-11-27, on-chain listings:
+
+| Ticker | On Base | On other chains |
+| --- | --- | --- |
+| NVDA | `NVDAC` | `NVDA` (Robinhood), `NVDAon` and `NVDAX` (Solana) |
+| TSLA | `TSLAC` | `TSLA` (Robinhood), `TSLAON` and `TSLAX` (Solana) |
+
+A plain order is not redirected to the issuer's symbol. `Buy $20 of TSLA on Base` matches the exact symbol `TSLA`, so the chat says it is not available on Base and asks for a chain that lists it. Type `TSLAC` to buy on Base.
+
+The swap rules are instructions to the LLM in [SKILL.md](src/app/api/agent/agent-skills/SKILL.md), not checks in the CLI. Every order still needs **Sign**, so read the quote card before signing.
 
 ### Transaction hashes and order status
 
@@ -176,7 +234,7 @@ The app places on-chain spot market orders only ([commands.ts](src/app/api/agent
 | Total balance | Left of **Deposit funds** (top right): the USD value of the True Markets wallets, refreshed every minute and after a deposit or withdrawal. Exchange venues and tokens without a price are excluded; hidden on narrow screens ([TotalBalance.tsx](src/components/wallet/TotalBalance.tsx)) |
 | Funds | **Deposit funds** and **Withdraw** move assets between the browser wallet and the True Markets EVM wallet |
 | Account menu | Clicking the connected wallet (top right) shows each True Markets wallet's USD value and tokens, with deposit, withdraw, copy, navigation and sign-out actions ([AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx)) |
-| Trading | Prompts such as `Buy $50 of SPY` or `Sell 2 shares of TSLA` are sent to the internal agent (`src/app/api/agent`), which runs the `trade` CLI command up to a **quote** ([sizing](#order-sizing-and-venue)); the user then clicks **Sign** or **Cancel** in the chat before anything executes. Name a chain or chain ID in the prompt (`Buy $20 of SPY on Robinhood`, `… on chain ID 4663`) and the order is placed on that chain's listing. Without one, the Agent asks. See [Chain selection](#chain-selection) |
+| Trading | Prompts such as `Buy $50 of SPY` or `Sell 2 shares of TSLA` are sent to the internal agent (`src/app/api/agent`), which runs the `trade` CLI command up to a **quote** ([sizing](#order-sizing-and-venue)); the user then clicks **Sign** or **Cancel** in the chat before anything executes. Name a chain or chain ID in the prompt (`Buy $20 of SPY on Robinhood`, `… on chain ID 4663`) and the order is placed on that chain's listing. Without one, the Agent asks. See [Chain selection](#chain-selection). There are no [swaps](#swaps) |
 | Agent skill + CLI | The agent learns the platform from `agent-skills/SKILL.md` and acts through `tmcli` (`trade`, `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`). Read-only questions like “How is TSLA doing?” or “What is my balance?” work too |
 | Confidential LLM | The agent calls NEAR AI Cloud (OpenAI-compatible, TEE-backed) to turn the prompt into a validated JSON intent |
 | Chain question | When no chain is chosen, the chat shows a button (name and chain ID) for each chain that lists the ticker. Only the latest question is clickable |
@@ -464,6 +522,14 @@ npm run dev                  # http://localhost:3000
 ## Agent skill & CLI
 
 The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
+
+| Limit per chat request | Value | Code |
+| --- | --- | --- |
+| LLM turns | Up to 6 | [index.ts](src/app/api/agent/index.ts) (`MAX_TURNS`) |
+| Output tokens per turn | Up to 4,096. A reasoning model's reasoning counts against it | [llm.ts](src/app/api/agent/llm.ts) (`MAX_TOKENS`) |
+| Trades, dry runs aside | 1 | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) (`tradesLeft`) |
+| Time on one LLM call | The app sets no limit, so a stalled NEAR AI request leaves the step waiting | [llm.ts](src/app/api/agent/llm.ts) (`nearChat`) |
+| Empty answer from the LLM | The step shows why (token budget used up, or an empty answer) and the chat asks to try again | [llm.ts](src/app/api/agent/llm.ts), [index.ts](src/app/api/agent/index.ts) |
 
 ```bash
 cd app

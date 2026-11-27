@@ -21,19 +21,19 @@ flowchart LR
   end
   subgraph S["Next.js server"]
     R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /policy, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
-    A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
+    A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply<br/>swap request: symbol lookup and reply, no trade"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, policy, assets, price, orders, order"]
     P["Trading policy<br/>api/policy<br/>rules, Base record, 24-hour usage"]
     T["True Markets client<br/>config.ts, signing.ts, client.ts, orders.ts, chains.ts, explorer.ts"]
     U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes<br/>policies only without a registry")]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
-  G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>orders, execution, tx_hash"]
+  G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>quotes, orders, execution, tx_hash"]
   E["Mainnet block explorers<br/>Basescan, Solscan, Blockscout, ..."]
   M["True Markets Market Data API<br/>candles for the price chart (1h to 1 year)"]
   UI -- HTTP --> R --> A
-  A -- intent --> N
-  A -- command --> K --> T -- HTTPS --> G
+  A -- "intent, up to 4,096 output tokens a turn" --> N
+  A -- command --> K --> T -- "HTTPS, user calls add TM-On-Behalf-Of" --> G
   CLI["tmcli (terminal / external agents)"] -- POST --> R
   R -- /agent/agent-skills --> K
   R -- "/policy: read, prepare a save" --> P
@@ -57,12 +57,12 @@ flowchart LR
 | --- | --- |
 | Browser (Next.js UI) | Menu, Policy page, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
 | Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
-| Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
+| Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. A [swap request](#swaps) gets a reply and no trade |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
 | Trading policy | The user's own rules for orders, recorded in the wallet registry on Base and enforced server-side at quote and at Sign. See [Trading policy](#trading-policy) |
-| True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
+| True Markets client | ES256 org token, `TM-On-Behalf-Of` on user calls (quotes included), P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
-| True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
+| True Markets Gateway | Accounts and wallets, assets, quotes, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
 | Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet, and that wallet's trading policy. The server prepares the calls; the connected wallet sends them |
 
@@ -77,7 +77,7 @@ True Markets is the trading and market-data platform behind the app. The [Gatewa
 | **Deposit funds** | Gateway | `GET /v1/gateway/assets`; the deposit itself is an on-chain transfer sent by the browser wallet | Public |
 | **Withdraw** | Gateway | `GET /v1/gateway/balances`, `POST /v1/gateway/transfers`, `POST /v1/gateway/transfers/{id}/execute`, `GET /v1/gateway/transfers/{id}` | Org token; execution also needs the user's signature |
 | Asset list, logos, token supply | Gateway | `GET /v1/gateway/assets` | Public |
-| Size and value orders ([order sizing](#order-sizing-and-venue)) | Gateway | `POST /v1/gateway/quotes` | Org token |
+| Size and value orders ([order sizing](#order-sizing-and-venue)) | Gateway | `POST /v1/gateway/quotes` | Org token, on behalf of the user |
 | Quote (step 3) | Gateway | `POST /v1/gateway/orders` with `venue: "defi"` | Org token, on behalf of the user |
 | Sign and settle (steps 4-5) | Gateway | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, `GET /v1/gateway/organizations/{org}/transactions` | Org token; execution also needs the user's signature |
 | Order history | Gateway | `GET /v1/gateway/orders/{id}` for orders that have not settled | Org token, on behalf of the user |
@@ -105,16 +105,33 @@ Nothing is ordered until you answer, and the quote still needs **Sign**. See [ap
 
 ## Order sizing and venue
 
-The app places **on-chain spot market orders** only. The Gateway sizes a buy in dollars and a sell in tokens, so the app converts the other two forms with a Gateway quote and shows both figures before you sign.
+The app places **on-chain spot market orders** only. The Gateway sizes a buy in dollars and a sell in tokens, so the app converts the other two forms with a Gateway quote and shows both figures before you sign. Every form except a dollar buy is priced with that quote first, requested on behalf of your True Markets user ([why](app/README.md#which-calls-name-the-user)).
 
-| You type | Sent to the Gateway | Quote card shows | Counted against dollar limits |
-| --- | --- | --- | --- |
-| `Buy $50 of SPY` | $50 | `$50.00` | $50 |
-| `Buy 2 shares of NVDA` | The quoted dollar amount | `$360.00 (≈ 2 shares)` | The quoted amount |
-| `Sell $25 of TSLA` | The quoted number of shares | `0.0625 shares (≈ $25.00)` | $25 or the quoted amount, whichever is higher |
-| `Sell 2 shares of TSLA` | 2 shares | `2 shares (≈ $800.00)` | The quoted amount |
+| You type | Gateway quote first | Sent to the Gateway | Quote card shows | Counted against dollar limits |
+| --- | --- | --- | --- | --- |
+| `Buy $50 of SPY` | No | $50 | `$50.00` | $50 |
+| `Buy 2 shares of NVDA` | Yes | The quoted dollar amount | `$360.00 (≈ 2 shares)` | The quoted amount |
+| `Sell $25 of TSLA` | Yes | The quoted number of shares | `0.0625 shares (≈ $25.00)` | $25 or the quoted amount, whichever is higher |
+| `Sell 2 shares of TSLA` | Yes | 2 shares | `2 shares (≈ $800.00)` | The quoted amount |
 
 The figures are examples. Orders are sent with `venue: "defi"`: the Gateway's default, `smart`, may route an order to its exchange, which can execute it without a signature. Exchange (CeFi) listings and perpetuals are not traded.
+
+### Swaps
+
+There are **no swaps**: every order trades one asset against dollars. To move from one stock to another, send two orders.
+
+| You type | In the chat |
+| --- | --- |
+| `Sell 2 shares of NVDAC for TSLA`, `Swap NVDAC into TSLA` | No trade. The reply gives the two orders, using the listed symbols |
+| `Sell $0.0003 of NVIDIA for TSLA on Base` | The same, and it says that $0.0003 is below the $0.01 minimum and asks whether you meant shares |
+| `Sell 2 shares of NVDAC for USDC` | An ordinary sell |
+
+| Order | Send, for example | Then |
+| --- | --- | --- |
+| 1 Sell | `Sell 0.0003 shares of NVDAC on Base` | **Sign** the quote, and wait until the order is complete |
+| 2 Buy | `Buy $AMOUNT of TSLAC on Base` | Replace `AMOUNT` with the dollars to spend (at least $0.01), then **Sign** |
+
+Use the listed symbol. On 2026-11-27 `TSLA` alone was the Robinhood Chain listing, and Tesla on Base was `TSLAC`. See [app/README.md](app/README.md#swaps) for the reply rules and limits.
 
 ## Trading policy
 

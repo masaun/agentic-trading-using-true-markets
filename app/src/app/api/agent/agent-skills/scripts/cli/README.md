@@ -55,7 +55,7 @@ Without `--chain`, the terminal and HTTP callers use the first listing the polic
 | `policy` | `GET /v1/gateway/orders` for the usage; the policy itself comes from Base or the user store |
 | `skill` | None (reads the skill's Markdown files) |
 
-Calls that need credentials use an org token, and per-user calls add `TM-On-Behalf-Of`. See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
+Calls that need credentials use an org token, and per-user calls, quotes included, add `TM-On-Behalf-Of` ([which calls name the user](../../../../../../../README.md#which-calls-name-the-user)). See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
 
 ## Adding a command
 

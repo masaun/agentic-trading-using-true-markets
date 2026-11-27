@@ -12,9 +12,24 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 ## How the internal agent uses it
 
 1. [../index.ts](../index.ts) loads `SKILL.md` (frontmatter stripped) and the live `help` output generated from `scripts/cli/commands.ts` into the NEAR AI system prompt.
-2. The model replies with JSON: `{"command":"…"}` or `{"reply":"…"}`.
+2. The model replies with JSON: `{"command":"…"}` or `{"reply":"…"}`. Each turn has up to 4,096 output tokens, reasoning included; an empty answer ends the run with an error ([../llm.ts](../llm.ts)).
 3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns. A `trade` that has to ask for a chain ends the run (see below).
 4. The model can pull `references/*.md` on demand with the `skill` command (progressive disclosure).
+
+## Swaps
+
+There are no swaps: every order trades one asset against dollars. `SKILL.md` tells the model how to answer.
+
+| Topic | Rule |
+| --- | --- |
+| Exchange request (“sell NVDAC for TSLA”, “swap NVDAC into TSLA”) | Never run `trade`. Reply that it takes two orders and that nothing was ordered |
+| Symbols | Turn a company name into its ticker, look up each side with `assets`, and write the listed symbol. If several fit, the user chooses |
+| Sell amount | Do not repeat a dollar amount under $0.01 or with more than 2 decimals. Ask whether the user meant that number of shares |
+| Buy amount | Leave it for the user (`Buy $AMOUNT of SYMBOL`). Never copy the sell amount |
+| Chain | Keep a chain the user named. Add none |
+| Sell for USD, USDC or a dollar amount | An ordinary sell |
+
+These are instructions to the model, not checks in the CLI. The offline parser does not apply them: see [Swaps](../../../../../README.md#swaps).
 
 ## Trading policy
 

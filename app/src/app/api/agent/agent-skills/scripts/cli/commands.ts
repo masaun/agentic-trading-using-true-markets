@@ -110,11 +110,11 @@ interface Sized {
  * The Gateway sizes an on-chain buy in dollars and a sell in tokens. An order given the other way round is converted
  * with a Gateway quote, and the user sees both figures before signing.
  */
-async function sizeOrder(assetId: string, side: "buy" | "sell", unit: "usd" | "shares", amount: number, noun: string): Promise<Sized> {
+async function sizeOrder(user: StoredUser, assetId: string, side: "buy" | "sell", unit: "usd" | "shares", amount: number, noun: string): Promise<Sized> {
   const qty_unit = side === "buy" ? ("quote" as const) : ("base" as const);
   if (side === "buy" && unit === "usd") return { qty: decimal(amount), qty_unit, usd: amount, label: money(amount) };
   const given = unit === "usd" ? ("quote" as const) : ("base" as const);
-  const quote = await tm.getQuote({ asset_id: assetId, qty: decimal(amount), qty_unit: given, side });
+  const quote = await tm.getQuote(user, { asset_id: assetId, qty: decimal(amount), qty_unit: given, side });
   const notional = Number(quote.notional);
   const tokens = Number(quote.qty);
   if (!(notional >= 0.01) || !(tokens > 0)) throw new Error("The Gateway could not price this order. Try a larger amount.");
@@ -246,7 +246,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `${asset.symbol} · ${where} · ${asset.venue}${!chain && others.length ? ` (also on: ${others.join(", ")})` : ""}`);
 
     step("size", "Sizing the order and checking its value", "running");
-    const sized = await sizeOrder(asset.id, side, unit, amount, catalogClass === "stock" ? "shares" : symbol);
+    const sized = await sizeOrder(user, asset.id, side, unit, amount, catalogClass === "stock" ? "shares" : symbol);
     enforce(valueViolation(policy, sized.usd, used));
     step("size", "Sizing the order and checking its value", "done", sized.label);
 
