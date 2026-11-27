@@ -67,7 +67,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
       return emit({ type: "reply", text: "I couldn't process that request. Please try again." });
     }
     const t = parseTurn(content);
-    step(`llm${turn}`, turn ? "Reviewing the result with NEAR AI" : LLM_LABEL, "done", process.env.NEAR_AI_MODEL ?? "zai-org/GLM-5.1-FP8");
+    step(`llm${turn}`, turn ? "Reviewing the result with NEAR AI" : LLM_LABEL, "done");
     if ("reply" in t) {
       // A successful trade already rendered a result table; keep the text short there.
       return emit({ type: "reply", text: t.reply });
