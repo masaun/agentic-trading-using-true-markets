@@ -17,6 +17,7 @@ Recipes for combining `tmcli` commands. Read this with `skill references/trading
 - "Where is my money?" → `balances`, `account`.
 
 ## Failure handling
+- `Blocked by your trading policy` → tell the user the reason; they can change the rule on the **Policy** page. Do not retry with other terms.
 - `exceeds the per-order limit` → tell the user the limit and ask for a smaller amount. Do not split the order to get around it.
 - `not available on <chain>` → in the chat, `trade` asks the user to pick a chain that lists the ticker. Elsewhere the reply lists those chains; offer them. Never switch chain silently.
 - `not tradable` → run `assets <QUERY>` and offer close matches.

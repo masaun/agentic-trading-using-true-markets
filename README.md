@@ -2,7 +2,7 @@
 
 An agentic trading app for the True Markets *Call for Builders*: chat with an AI agent to buy or sell stocks and ETFs through the [True Markets Gateway](https://docs.truemarkets.co/gateway). Intent parsing runs confidentially on [NEAR AI Cloud](https://docs.near.ai).
 
-**Flow:** connect a wallet and sign in → create the True Markets wallet → record the link on Base (one transaction, if the [registry](contracts/README.md) is configured) → deposit funds → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base" or "on chain ID 8453", the Agent asks which one) → **3 Quote** (Gateway quote shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (sign, execute, on-chain settlement) → result table with the transaction hash, linked to its block explorer. Each step is shown live in the chat.
+**Flow:** connect a wallet and sign in → create the True Markets wallet → record the link on Base (one transaction, if the [registry](contracts/README.md) is configured) → deposit funds → optionally set a [trading policy](#trading-policy) → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, your trading policy, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base" or "on chain ID 8453", the Agent asks which one) → **3 Quote** (Gateway quote shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (policy check again, sign, execute, on-chain settlement) → result table with the transaction hash, linked to its block explorer. Each step is shown live in the chat.
 
 > **Mainnet only, real transactions.** Every signed order, deposit and withdrawal moves real funds. There is no simulation mode and no testnet or devnet support: True Markets credentials are required to create accounts and trade.
 
@@ -20,11 +20,12 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
+    R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /policy, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
-    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, assets, price, orders, order"]
+    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, policy, assets, price, orders, order"]
+    P["Trading policy<br/>api/policy<br/>pause, sides, asset types, tickers,<br/>chains, USD and order limits"]
     T["True Markets client<br/>config.ts, signing.ts, client.ts, orders.ts, chains.ts, explorer.ts"]
-    U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes")]
+    U[("User store<br/>.data/users.json<br/>accounts, policies, orders, tx hashes")]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
   G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>orders, execution, tx_hash"]
@@ -35,6 +36,10 @@ flowchart LR
   A -- command --> K --> T -- HTTPS --> G
   CLI["tmcli (terminal / external agents)"] -- POST --> R
   R -- /agent/agent-skills --> K
+  R -- "/policy: read, save" --> P
+  K -- "check at quote and Sign" --> P
+  P --- U
+  P -- "price of a share order" --> M
   R --- U
   R -- /prices --> M
   R -- /tickers --> T
@@ -49,10 +54,11 @@ flowchart LR
 
 | Layer | Role |
 | --- | --- |
-| Browser (Next.js UI) | Menu, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
+| Browser (Next.js UI) | Menu, Policy page, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
+| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
-| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Trading policy | The user's own rules for orders, enforced server-side at quote and at Sign. See [Trading policy](#trading-policy) |
 | True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
@@ -75,6 +81,7 @@ True Markets is the trading and market-data platform behind the app. The [Gatewa
 | Order history | Gateway | `GET /v1/gateway/orders/{id}` for orders that have not settled | Org token, on behalf of the user |
 | Balances and portfolio | Gateway | `GET /v1/gateway/balances`, `GET /v1/gateway/portfolio` | Org token, on behalf of the user |
 | Price chart and agent `price` command | Market Data | `GET /v1/defi/market/prices/candles` | Public |
+| USD estimate of a share order for the [trading policy](#trading-policy) | Market Data | `GET /v1/defi/market/prices/history/batch` | Public |
 | Ticker tape, asset picker, Discover, latest quotes | Market Data | `GET /v1/defi/market/prices/history/batch` | Public |
 
 Without `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY`, prices, Discover and wallet sign-in still work, the header shows **Trading unavailable**, and no account can be created. The app uses the production API; the True Markets UAT sandbox is refused. The Gateway's order and transaction responses have not yet been verified against live credentials. See [app/README.md](app/README.md#how-true-markets-is-used) for authentication, signing and the code behind each endpoint.
@@ -86,12 +93,37 @@ Every buy or sell in the chat runs on a mainnet chain you chose:
 | You type | The Agent |
 | --- | --- |
 | `Buy $50 of AAPLC on Base` or `… on chain ID 8453` | Quotes on that chain |
-| `Buy $50 of SPY` | Asks which chain and shows a button for each chain that lists the ticker. Click one, or reply with a name (`Robinhood`) or chain ID (`4663`) |
+| `Buy $50 of SPY` | Asks which chain and shows a button for each chain that lists the ticker and that your [policy](#trading-policy) allows. Click one, or reply with a name (`Robinhood`) or chain ID (`4663`) |
 | Two chains, or one that does not list the ticker | Asks again with the chains that do |
+| A chain your [policy](#trading-policy) excludes | Says so and offers the allowed ones |
 | A test network (`on Base Sepolia`, `on devnet`) | Refuses it and asks for a mainnet chain. It is never read as the mainnet of the same name |
 | A share listed only under issuer symbols (`Buy $50 of AAPL`) | Names the listed symbols (such as `AAPLC` on Base, `AAPLX` on Solana) and waits for a new order |
 
 Nothing is ordered until you answer, and the quote still needs **Sign**. See [app/README.md](app/README.md#chain-selection) for how it works.
+
+## Trading policy
+
+**Policy** in the left menu lets each user set the rules the Agent must follow for their orders.
+
+| Setting | What you choose | Default |
+| --- | --- | --- |
+| Agent trading | On, or paused (no quotes, no signing) | On |
+| Max per order (USD) | An amount up to the server's `MAX_ORDER_USD` | No limit of your own |
+| Max per 24 hours (USD) | Total value of signed orders | No limit |
+| Max orders per 24 hours | 1 to 100 | No limit |
+| Sides | Buy, Sell | Both |
+| Asset types | Stocks, ETFs, Other (crypto, stablecoins) | All |
+| Allowed tickers | Only these may be traded. `AAPL` also covers `AAPLC`, `AAPLX`, `AAPLON` | Any |
+| Blocked tickers | Never traded; wins over the allowed list | None |
+| Chains | Any, or only those selected (including exchange listings) | Any |
+
+| When | What happens |
+| --- | --- |
+| **Check** and **Quote** | An order that breaks a rule is refused with the reason, and no quote is requested. The chain question offers only allowed chains |
+| **Sign** | Checked again against the latest policy and the last 24 hours' orders. A refused quote is discarded |
+| Agent and CLI | The same rules apply to chat, `tmcli` and the HTTP endpoint. The Agent can read the policy (`policy` command) but has no command to change it |
+
+The defaults add no restriction beyond the app's built-in checks. Orders in shares are valued at the latest market price, so their limit check is an estimate. See [app/README.md](app/README.md#trading-policy) for how limits are counted.
 
 ## Wallets, deposits & withdrawals
 
@@ -114,7 +146,7 @@ See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for d
 
 ## Logos, news & asset details
 
-Clicking the asset (top left of the chart) opens **Select Asset**: every Stock and ETF with logo, name, price and daily change, searchable by ticker or name. The selected asset's label carries a **Stock** or **ETF** tag; the catalog has no ETF flag, so funds are recognised by name (in `catalog.ts`, shared with Discover). The news panel and the **About** card follow the selected ticker (side by side below the chart, news on the left; they stack when the pane is narrow). Logos, news and company details are fetched from live sources. ETF summaries are built into the app.
+Clicking the asset (top left of the chart) opens **Select Asset**: every Stock and ETF with logo, name, price and daily change, searchable by ticker or name. Labels at the top narrow the list by asset type (**Stock** or **ETF**) and by network (those the catalog lists, such as Base or Solana); the two filters combine and apply to your holdings too. The selected asset's label carries a **Stock** or **ETF** tag; the catalog has no ETF flag, so funds are recognised by name (in `catalog.ts`, shared with Discover). The news panel and the **About** card follow the selected ticker (side by side below the chart, news on the left; they stack when the pane is narrow). Logos, news and company details are fetched from live sources. ETF summaries are built into the app.
 
 **Logos.** True Markets supplies the image links; third parties host the image files.
 
@@ -189,4 +221,4 @@ Mainnets only. In a prompt, give a chain by name (`on Base`) or, for EVM chains,
 cd app && cp .env.example .env.local && npm install && npm run dev
 ```
 
-Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. See [app/README.md](app/README.md) for configuration and security notes.
+Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (an organization API key from the True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. The key file's `private_key` object can be pasted into `TM_API_PRIVATE_KEY` as it is, in single quotes ([API key setup](app/README.md#api-key-setup)). See [app/README.md](app/README.md) for configuration and security notes.

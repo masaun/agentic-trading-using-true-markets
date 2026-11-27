@@ -16,6 +16,18 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns. A `trade` that has to ask for a chain ends the run (see below).
 4. The model can pull `references/*.md` on demand with the `skill` command (progressive disclosure).
 
+## Trading policy
+
+Each user's rules from the **Policy** page apply to every command that trades.
+
+| Command | Policy behaviour | Code |
+| --- | --- | --- |
+| `trade` | Refuses an order that breaks a rule, and quotes or offers only allowed chains. A refusal ends trading for that run | [commands.ts](scripts/cli/commands.ts), [policy.ts](../../policy/policy.ts) |
+| `confirm` / **Sign** | Checks the latest policy and 24-hour usage again before signing | [commands.ts](scripts/cli/commands.ts) (`settleQuote`) |
+| `policy` | Shows the rules and usage. No command can change them | [policy.ts](../../policy/policy.ts) (`describePolicy`) |
+
+Settings and details: [Trading policy](../../../../../README.md#trading-policy).
+
 ## Chain selection
 
 A chat order must name a chain or chain ID. Otherwise the Agent asks, and the user's answer resumes the order.

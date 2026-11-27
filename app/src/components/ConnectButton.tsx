@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { View } from "./Sidebar";
 import AccountMenu from "./wallet/AccountMenu";
+import TotalBalance from "./wallet/TotalBalance";
 import { useWallet } from "./wallet/WalletContext";
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -57,6 +58,7 @@ export default function ConnectButton({ onNavigate }: { onNavigate: (view: View)
 
   return (
     <>
+      <TotalBalance key={account.userId} />
       <button className="btn topbar-deposit" onClick={() => { setOpen(false); openFunds("deposit"); }}>Deposit funds</button>
       <div className={`account ${open ? "open" : ""}`} ref={root}>
         <button className="btn ghost" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>

@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import type { TradingPolicy } from "@/app/api/policy/policy";
 import type { TxLink } from "@/components/types";
 import type { SignerKeypair } from "./signing";
 
@@ -15,6 +16,8 @@ export interface OrderRecord {
   symbol: string;
   side: string;
   amount: string;
+  /** USD value counted by the 24-hour policy limit; an estimate for an order given in shares. */
+  usd?: number;
   status: string;
   chain?: string;
   /** "defi" orders settle on-chain; "cefi" (exchange) orders have no transaction hash. */
@@ -33,6 +36,8 @@ export interface StoredUser {
   signer: SignerKeypair;
   createdAt: string;
   orders: OrderRecord[];
+  /** Set on the Policy page. Absent: no restriction beyond the built-in checks. */
+  policy?: TradingPolicy;
 }
 
 /**
@@ -103,13 +108,22 @@ export async function saveUser(u: StoredUser) {
   });
 }
 
+/** Orders kept per user. */
+export const HISTORY_LIMIT = 100;
+
+export async function saveTradingPolicy(userId: string, policy: TradingPolicy) {
+  await updateUser(userId, (u) => {
+    u.policy = policy;
+  });
+}
+
 /** Adds an order to the history, or replaces the stored one with the same id. */
 export async function saveOrder(userId: string, rec: OrderRecord) {
   await updateUser(userId, (u) => {
     const orders = u.orders ?? [];
     u.orders = orders.some((o) => o.orderId === rec.orderId)
       ? orders.map((o) => (o.orderId === rec.orderId ? rec : o))
-      : [rec, ...orders].slice(0, 100);
+      : [rec, ...orders].slice(0, HISTORY_LIMIT);
   });
 }
 

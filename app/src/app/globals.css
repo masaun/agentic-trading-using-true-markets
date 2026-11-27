@@ -21,8 +21,9 @@ button, input { font: inherit; color: inherit; }
 .topbar h1 { font-size: 16px; margin: 0; white-space: nowrap; }
 .topbar .pill, .topbar .btn { white-space: nowrap; }
 @media (max-width: 760px) { .topbar h1 .muted { display: none; } }
-/* Narrow screens keep the wallet button in view; Deposit funds stays in its menu and on Portfolio. */
-@media (max-width: 760px) { .topbar .topbar-deposit { display: none; } }
+.topbar-balance { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.25; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Narrow screens keep the wallet button in view; the balance and Deposit funds stay in its menu and on Portfolio. */
+@media (max-width: 760px) { .topbar .topbar-deposit, .topbar .topbar-balance { display: none; } }
 @media (max-width: 560px) { .topbar h1 { display: none; } .topbar { padding: 0 10px; } }
 .tape { flex: 1; min-width: 0; overflow: clip; mask-image: linear-gradient(90deg, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
 .tape-track { display: flex; width: max-content; will-change: transform; }
@@ -45,9 +46,10 @@ button, input { font: inherit; color: inherit; }
 .btn-icon { vertical-align: -3px; margin-right: 6px; border-radius: 4px; }
 .input { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; width: 100%; outline: none; }
 .input:focus { border-color: var(--accent); }
-.chart-head { display: flex; align-items: center; gap: 14px; }
-.chart-head .sym { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 700; line-height: 1.2; }
+.chart-head { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.chart-head .sym { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 22px; font-weight: 700; line-height: 1.2; }
 .tag { font-size: 11px; font-weight: 600; line-height: 1.6; padding: 0 8px; border-radius: 6px; background: var(--panel2); border: 1px solid var(--line); color: var(--muted); }
+.tag.kind { color: var(--accent); }
 .chart-head .px { font-size: 22px; }
 .asset-button { display: flex; align-items: center; gap: 10px; text-align: left; background: none; border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; cursor: pointer; }
 .asset-button:hover { border-color: var(--accent); }
@@ -60,7 +62,15 @@ button, input { font: inherit; color: inherit; }
 .asset-modal form { padding: 0 8px; }
 .asset-title { position: relative; text-align: center; }
 .close { position: absolute; right: 8px; top: 0; width: 30px; height: 30px; border: 0; border-radius: 8px; background: var(--panel2); cursor: pointer; }
-.asset-list { flex: 1; min-height: 0; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+.asset-filters { display: flex; flex-direction: column; gap: 6px; padding: 0 8px; }
+.asset-filters .chips { align-items: center; }
+.filter-name { width: 60px; font-size: 12px; color: var(--muted); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.asset-list { flex: 1; min-height: 0; overflow-y: auto; }
+.asset-list ul { list-style: none; margin: 0; padding: 0; }
+.asset-section { display: flex; align-items: center; gap: 10px; margin: 0; padding: 14px 8px 6px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.asset-section span { margin-left: auto; font-size: 11px; font-weight: 400; }
+.asset-message { padding: 4px 8px 8px 36px; font-size: 13px; color: var(--muted); }
 .asset-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 9px 8px; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
 .asset-row:hover, .asset-row.on { background: var(--panel2); }
 .asset-row .asset-id { flex: 1; }

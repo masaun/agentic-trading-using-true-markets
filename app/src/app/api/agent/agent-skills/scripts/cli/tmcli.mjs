@@ -42,7 +42,7 @@ Session
 Commands (run on the server; same as the in-app agent)
   trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME|ID] [--dry-run]
   confirm <quote-id> [--cancel]
-  balances | account | assets [QUERY] | price SYMBOL [--days N]
+  balances | account | policy | assets [QUERY] | price SYMBOL [--days N]
   orders [--limit N] | order <id> | skill [file] | help [command]
 
 Global flags

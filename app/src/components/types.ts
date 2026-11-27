@@ -17,7 +17,7 @@ export interface TxLink {
 
 /** The signed-in wallet's record in the on-chain registry on Base. */
 export interface RegistryInfo {
-  /** "off": no registry configured. "mismatch": other wallets are recorded. */
+  /** "off": no registry configured or deployed. "mismatch": other wallets are recorded. */
   status: "off" | "no-account" | "unlinked" | "linked" | "mismatch";
   /** The registry contract on the block explorer. */
   url?: string;
@@ -101,6 +101,8 @@ export interface Stock {
   etf?: boolean;
   /** Token contract address, when the catalog has one. */
   address?: string;
+  /** Names of the chains the token is deployed on ("Base"); empty for an exchange-only listing. */
+  chains: string[];
 }
 
 export interface Quote {

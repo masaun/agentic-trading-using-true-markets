@@ -90,6 +90,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
 function localReadCommand(prompt: string): string | null {
   const p = prompt.toLowerCase();
   const sym = prompt.match(/\b([A-Z]{1,5})\b/)?.[1];
+  if (/\b(policy|policies|limits?)\b/.test(p)) return "policy";
   if (/\bbalance/.test(p)) return "balances";
   if (/\b(orders?|history)\b/.test(p)) return "orders";
   if (/\b(wallet|account)\b/.test(p)) return "account";

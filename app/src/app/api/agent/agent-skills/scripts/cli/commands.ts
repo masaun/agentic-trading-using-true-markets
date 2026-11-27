@@ -2,11 +2,15 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { chainLabel, chainOption, chainsInText, resolveChain } from "@/app/api/truemarkets/chains";
 import { underlying } from "@/app/api/truemarkets/catalog";
+import {
+  ASSET_KINDS, assetKind, assetViolation, chainAllowed, describePolicy, estimateUsd, orderViolation, policyOf,
+  policyView, policyViolation, serverMaxOrderUsd, type AssetKind,
+} from "@/app/api/policy/policy";
 import * as tm from "@/app/api/truemarkets/client";
 import { chainMatches, isTestNetwork, txLink } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
 import { applyOrder, isSettled, syncOrders } from "@/app/api/truemarkets/orders";
-import { saveOrder, type OrderRecord, type StoredUser } from "@/app/api/truemarkets/store";
+import { getUserByWallet, saveOrder, withLock, type OrderRecord, type StoredUser } from "@/app/api/truemarkets/store";
 import type { AgentEvent, TradeQuote, TradeResult } from "../../../types";
 import { saveDraft, savePending, takePending } from "../../../pending";
 import { numFlag, parseArgv, type Parsed } from "./parse";
@@ -47,7 +51,6 @@ export interface Command {
 }
 
 export const SKILL_DIR = path.join(process.cwd(), "src/app/api/agent/agent-skills");
-const ETF_HINT = new Set(["SPY", "QQQ", "VOO", "IWM", "GLD", "VTI", "DIA", "ARKK"]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SYMBOL = /^[A-Za-z0-9.\-]{1,12}$/;
 const CHAIN = /^(?:\d{1,10}|[A-Za-z][A-Za-z0-9 _\-]{1,30})$/;
@@ -59,11 +62,36 @@ function symbolArg(s: string | undefined): string {
 
 const fail = (text: string): CmdResult => ({ ok: false, text });
 
+/** The wallet owner's trading policy refused the order. */
+class PolicyBlock extends Error {
+  constructor(reason: string) {
+    super(`Blocked by your trading policy: ${reason}`);
+  }
+}
+
+const enforce = (reason: string | null) => {
+  if (reason) throw new PolicyBlock(reason);
+};
+
+/** Step reporting that remembers what is still running, so that a failure does not leave a spinner behind. */
+function stepper(emit: Ctx["emit"]) {
+  const running = new Map<string, string>();
+  const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) => {
+    if (status === "running") running.set(id, label);
+    else running.delete(id);
+    emit({ type: "step", id, label, status, detail });
+  };
+  const failAll = (reason: string) => {
+    for (const [id, label] of running) step(id, label, "error");
+    step("fail", "Order could not be completed", "error", reason);
+  };
+  return { step, failAll };
+}
+
 // ---------------------------------------------------------------- trade
 async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   const { user, emit } = ctx;
-  const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) =>
-    emit({ type: "step", id, label, status, detail });
+  const { step, failAll } = stepper(emit);
 
   const side = p.positionals[0];
   if (side !== "buy" && side !== "sell") return fail("Usage: trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME|ID] [--dry-run]");
@@ -87,17 +115,25 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   try {
     // Step 1 - Read: the request has been parsed into a structured order.
     step("read", "Reading your order", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}${chain ? " on " + chain : ""}`);
-    // Step 2 - Check: risk limits + catalog lookup (enforced here, so no caller — LLM, CLI or HTTP — can bypass them)
-    step("guard", "Checking order and risk limits", "running");
-    const max = Number(process.env.MAX_ORDER_USD ?? 1000);
+    // Step 2 - Check: risk limits, the owner's policy + catalog lookup (enforced here, so no caller — LLM, CLI or HTTP — can bypass them)
+    step("guard", "Checking order, risk limits and your policy", "running");
+    // Amounts are shown and stored in cents, so a finer one would read as a different order ($0.00001 as $0.00).
+    if (unit === "usd" && (amount < 0.01 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)) {
+      throw new Error(`A dollar amount must be at least $0.01, with no more than 2 decimal places (got $${p.flags.usd})`);
+    }
+    const max = serverMaxOrderUsd();
     if (unit === "usd" && amount > max) throw new Error(`Amount $${amount} exceeds the per-order limit of $${max}`);
     if (!dry && ctx.tradesLeft.n <= 0) throw new Error("Only one trade may be executed per request");
-    step("guard", "Checking order and risk limits", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`);
+    const policy = policyOf(user);
+    const value = unit === "usd" ? amount : await estimateUsd(symbol, amount);
+    enforce(orderViolation(policy, { symbol, side, usd: value }, user.orders ?? []));
+    const estimate = unit === "shares" && value !== undefined ? ` (about $${value.toFixed(2)})` : "";
+    step("guard", "Checking order, risk limits and your policy", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}${estimate}`);
 
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "running");
     const assets = await tm.listAssets();
-    const listings = assets.filter((a) => a.symbol.toUpperCase() === symbol);
-    if (!listings.length) {
+    const catalog = assets.filter((a) => a.symbol.toUpperCase() === symbol);
+    if (!catalog.length) {
       // Issuers list a share under their own symbol (AAPL as AAPLC, AAPLX). These are different tokens, so the user picks.
       const variants = [...new Set(assets.filter((a) => underlying(a.symbol.toUpperCase(), a.issuer) === symbol)
         .map((a) => `${a.symbol} (${a.chain || "exchange"})`))];
@@ -106,30 +142,47 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed as: ${variants.join(", ")}`);
       return ctx.viaAgent ? { ok: true, data: { awaitingUser: true, symbol, variants }, text } : fail(text);
     }
+    const under = underlying(symbol, catalog[0].issuer);
+    // The asset type only has to be known if the policy restricts it.
+    const kind = await assetKind(symbol, under).catch((e): AssetKind => {
+      if (policy.assetKinds.length < ASSET_KINDS.length) throw e;
+      return "stock";
+    });
+    enforce(assetViolation(policy, { symbol, underlying: under, kind }));
+    // From here on, only listings on chains the policy allows can be quoted or offered.
+    const listings = catalog.filter((a) => chainAllowed(policy, a.chain));
+    if (!listings.length) {
+      throw new PolicyBlock(`${symbol} is only listed on ${catalog.map((a) => a.chain || "exchange").join(", ")}, which you do not allow.`);
+    }
     // Exchange (CeFi) listings carry no chain.
-    const listedChains = [...new Set(listings.map((a) => a.chain).filter(Boolean))];
+    const chainsOf = (list: tm.Asset[]) => [...new Set(list.map((a) => a.chain).filter(Boolean))];
+    const listedChains = chainsOf(listings);
     // Read the prompt again: the catalog may use chain names the app does not know in advance.
-    if (ctx.viaAgent) chain = userChain(listedChains);
+    if (ctx.viaAgent) chain = userChain(chainsOf(catalog));
     // A test network is never swapped for its mainnet: the order would spend real funds the user did not mean to.
-    const testNetwork = (chain ? [chain] : chainsInText(ctx.viaAgent ? ctx.prompt ?? "" : "", listedChains)).find(isTestNetwork);
+    const testNetwork = (chain ? [chain] : chainsInText(ctx.viaAgent ? ctx.prompt ?? "" : "", chainsOf(catalog))).find(isTestNetwork);
     const refusal = testNetwork ? `${chainLabel(testNetwork)} is a test network. This app trades on mainnet only, with real funds. ` : "";
     if (testNetwork && (!ctx.viaAgent || !listedChains.length)) throw new Error(refusal.trim());
     // Requested chain -> exact listing on that chain. No chain -> ask in the chat; elsewhere, the first on-chain listing.
-    const asset = chain ? listings.find((a) => a.chain && chainMatches(a.chain, chain!)) : (listings.find((a) => a.chain) ?? listings[0]);
+    const onChain = (a: tm.Asset) => !!a.chain && chainMatches(a.chain, chain!);
+    const asset = chain ? listings.find(onChain) : (listings.find((a) => a.chain) ?? listings[0]);
+    // The ticker is listed on the requested chain, but the policy excludes that chain.
+    const barred = !!chain && !asset && catalog.some(onChain);
 
     if (ctx.viaAgent && listedChains.length && (testNetwork || (!dry && (!chain || !asset)))) {
       const what = `${side} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed on: ${listedChains.join(", ")}`);
-      step("chain", "Asking you which chain to use", "done", testNetwork ? `${chainLabel(testNetwork)} is a test network` : chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
+      step("chain", "Asking you which chain to use", "done", testNetwork ? `${chainLabel(testNetwork)} is a test network` : barred ? `Your policy does not allow ${chainLabel(chain!)}` : chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
       saveDraft(user.userId, { side, symbol, amount, unit, prompt: ctx.prompt ?? "", chains: listedChains });
       emit({ type: "chains", options: listedChains.map(chainOption) });
-      const missing = refusal || (chain ? `${symbol} is not available on ${chainLabel(chain)}. ` : "");
+      const missing = refusal || (barred ? `Your trading policy does not allow ${chainLabel(chain!)}. ` : chain ? `${symbol} is not available on ${chainLabel(chain)}. ` : "");
       return {
         ok: true,
         data: { awaitingUser: true, symbol, side, chains: listedChains },
         text: `${missing}Which chain should I use to ${what}? Pick one below, or reply with a chain name or chain ID. Nothing has been ordered yet.`,
       };
     }
+    if (barred) throw new PolicyBlock(`${chainLabel(chain!)} is not allowed. Allowed chains for ${symbol}: ${listings.map((a) => a.chain || "exchange").join(", ")}.`);
     if (!asset) {
       throw new Error(`${symbol} is not available on "${chain}". Available chains for ${symbol}: ${listings.map((a) => a.chain).join(", ")}`);
     }
@@ -145,13 +198,19 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     // Step 3 - Quote: ask the Gateway for a quote, then stop. The user decides in the chat UI.
     step("order", "Requesting a quote from the Gateway", "running");
     const placed = await tm.placeOrder(user, { asset_id: asset.id, qty: amount, qty_unit: unit === "usd" ? "quote" : "base", side });
-    if (!placed.order_id) throw new Error(`No quote created: ${JSON.stringify(placed.quote?.issues ?? "unknown issue")}`);
+    // An on-chain order with nothing to sign can never execute ("signature required"), so it is not offered as a quote.
+    if (!placed.order_id || (asset.venue !== "cefi" && !placed.payloads?.length)) {
+      const issues = placed.quote?.issues;
+      const why = issues && JSON.stringify(issues) !== "[]" ? JSON.stringify(issues) : "the Gateway gave no reason. Check the amount and your balance";
+      throw new Error(`No quote created: ${why}`);
+    }
     step("order", "Requesting a quote from the Gateway", "done", `Quote for order ${placed.order_id}`);
 
     const pending = savePending({
       userId: user.userId, orderId: placed.order_id, payloads: placed.payloads ?? [], symbol, side,
       amount: unit === "usd" ? `$${amount.toFixed(2)}` : `${amount} shares`,
-      assetClass: ETF_HINT.has(symbol) ? "ETF" : "Stock", chain: asset.chain, venue: asset.venue,
+      usd: value, underlying: under, kind,
+      assetClass: kind === "etf" ? "ETF" : "Stock", chain: asset.chain, venue: asset.venue,
       prompt: ctx.prompt ?? `cli: trade ${side} ${symbol}`,
     });
     const quote: TradeQuote = {
@@ -165,7 +224,9 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       text: `Quote ready: ${side} ${pending.amount} of ${symbol} on ${where}, with real funds. NOT executed yet: the user must click Sign in the chat (quote id ${pending.id}, expires in 2 minutes). Tell the user to review the quote; do not run trade again.`,
     };
   } catch (e: any) {
-    step("fail", "Order could not be completed", "error", e.message);
+    // A refused order ends this run's trading: the agent must not retry with other terms the user did not ask for.
+    if (e instanceof PolicyBlock && !dry) ctx.tradesLeft.n = 0;
+    failAll(e.message);
     return fail(`Order not completed: ${e.message}`);
   }
 }
@@ -173,8 +234,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
 // ---------------------------------------------------------------- settle (steps 4-5)
 /** Step 4 (Sign) decision + Step 5 (Settle). Called by the chat UI's Sign / Cancel buttons and by `confirm`; never by the LLM. */
 export async function settleQuote(user: StoredUser, quoteId: string, decision: "sign" | "cancel", emit: (e: AgentEvent) => void): Promise<CmdResult> {
-  const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) =>
-    emit({ type: "step", id, label, status, detail });
+  const { step, failAll } = stepper(emit);
   const q = takePending(quoteId, user.userId);
   if (!q) return fail("No pending quote with that id (already signed, cancelled, or not yours).");
   if (q === "expired") return fail("The quote expired. Please place the order again.");
@@ -183,31 +243,42 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
     return { ok: true, text: `Cancelled ${q.side} ${q.amount} of ${q.symbol}. Nothing was executed.` };
   }
   try {
-    step("sign", "Signing the wallet transaction with your signer key", "running");
-    const signatures = tm.signPayloads(user, q.payloads);
-    step("sign", "Signing the wallet transaction with your signer key", "done", `${signatures.length} payload(s) signed`);
+    // One at a time per user, from the policy check until the order is recorded: otherwise two quotes signed
+    // together would each fit a 24-hour limit that they exceed together.
+    let { rec, order } = await withLock(`sign:${user.userId}`, async () => {
+      step("policy", "Checking your trading policy", "running");
+      // Read again: the policy or the history may have changed since the quote.
+      const current = (await getUserByWallet(user.externalWallet)) ?? user;
+      enforce(policyViolation(policyOf(current), q, current.orders ?? []));
+      step("policy", "Checking your trading policy", "done");
 
-    step("exec", "Submitting the order for execution", "running");
-    let rec: OrderRecord = {
-      orderId: q.orderId, at: new Date().toISOString(), prompt: q.prompt, symbol: q.symbol, side: q.side, amount: q.amount,
-      chain: q.chain, venue: q.venue, status: "pending", txs: [],
-    };
-    let order: tm.GatewayOrder;
-    try {
-      order = { status: (await tm.executeOrder(user, q.orderId, signatures)).status };
-    } catch (e: any) {
-      // The request can fail after the order was submitted, so ask what happened before reporting.
-      const now = await tm.getOrder(user, q.orderId).catch(() => undefined);
-      if (!now || now.status === "initialized") {
-        await saveOrder(user.userId, applyOrder(rec, now ?? { status: "unknown" }));
-        throw new Error(`${e.message}. The outcome is unknown: check Order History before ordering again (order ${q.orderId})`);
+      step("sign", "Signing the wallet transaction with your signer key", "running");
+      const signatures = tm.signPayloads(user, q.payloads);
+      step("sign", "Signing the wallet transaction with your signer key", "done", `${signatures.length} payload(s) signed`);
+
+      step("exec", "Submitting the order for execution", "running");
+      let rec: OrderRecord = {
+        orderId: q.orderId, at: new Date().toISOString(), prompt: q.prompt, symbol: q.symbol, side: q.side, amount: q.amount,
+        usd: q.usd, chain: q.chain, venue: q.venue, status: "pending", txs: [],
+      };
+      let order: tm.GatewayOrder;
+      try {
+        order = { status: (await tm.executeOrder(user, q.orderId, signatures)).status };
+      } catch (e: any) {
+        // The request can fail after the order was submitted, so ask what happened before reporting.
+        const now = await tm.getOrder(user, q.orderId).catch(() => undefined);
+        if (!now || now.status === "initialized") {
+          await saveOrder(user.userId, applyOrder(rec, now ?? { status: "unknown" }));
+          throw new Error(`${e.message}. The outcome is unknown: check Order History before ordering again (order ${q.orderId})`);
+        }
+        order = now;
       }
-      order = now;
-    }
-    step("exec", "Submitting the order for execution", "done", `Status: ${order.status}`);
-    // Recorded as soon as it is submitted, so it is in the history whatever happens next.
-    rec = applyOrder(rec, order);
-    await saveOrder(user.userId, rec);
+      step("exec", "Submitting the order for execution", "done", `Status: ${order.status}`);
+      // Recorded as soon as it is submitted, so it is in the history whatever happens next.
+      rec = applyOrder(rec, order);
+      await saveOrder(user.userId, rec);
+      return { rec, order };
+    });
 
     step("settle", "Waiting for on-chain settlement", "running");
     for (let i = 0; i < 20; i++) {
@@ -243,7 +314,7 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
     }
     return { ok: true, data: result, text: rec.status === "complete" ? summary : `${summary} It is still settling: check Order History before ordering again.` };
   } catch (e: any) {
-    step("fail", "Order could not be completed", "error", e.message);
+    failAll(e.message);
     return fail(`Order not completed: ${e.message}`);
   }
 }
@@ -266,6 +337,8 @@ const balances: Command["run"] = async (_p, { user }) => {
   const rows: any[] = b?.data ?? [];
   return { ok: true, data: b, text: rows.length ? rows.map((r) => `${r.symbol ?? r.asset ?? "?"} ${r.available ?? r.balance ?? ""} (${r.chain ?? "?"})`).join("; ") : "No balances." };
 };
+
+const policy: Command["run"] = async (_p, { user }) => ({ ok: true, data: policyView(user), text: describePolicy(user) });
 
 const assets: Command["run"] = async (p) => {
   const chainQ = typeof p.flags.chain === "string" ? p.flags.chain : undefined;
@@ -341,6 +414,7 @@ export const COMMANDS: Command[] = [
   },
   { name: "account", summary: "Show the connected account and its Solana/EVM wallet addresses.", usage: "account", examples: ["account"], run: account },
   { name: "balances", summary: "Show wallet balances available for trading.", usage: "balances", examples: ["balances"], run: balances },
+  { name: "policy", summary: "Show the wallet owner's trading policy and the last 24 hours' use. Read-only: the owner changes it on the Policy page.", usage: "policy", examples: ["policy"], run: policy },
   { name: "assets", summary: "List tradable assets on the Gateway, optionally filtered by ticker substring.", usage: "assets [QUERY] [--chain NAME] [--limit N]", examples: ["assets", "assets AA --limit 5", "assets AAPL --chain base"], run: assets },
   { name: "price", summary: "Daily-close price statistics from the True Markets Market Data API.", usage: "price SYMBOL [--days N]", examples: ["price AAPL", "price TSLA --days 90"], run: price },
   { name: "orders", summary: "Recent orders placed from this app (newest first).", usage: "orders [--limit N]", examples: ["orders --limit 5"], run: orders },
