@@ -7,7 +7,7 @@ import { api, useWallet } from "./WalletContext";
 /** Enter an amount, review it, then confirm. The destination is always the signed-in wallet. */
 export default function WithdrawForm({ overview, onBusy }: { overview: FundsOverview; onBusy: (busy: boolean) => void }) {
   const { fundsChanged } = useWallet();
-  const { withdrawable, elsewhere, balancesError, simulated } = overview;
+  const { withdrawable, elsewhere, balancesError } = overview;
   const [chosen, setChosen] = useState("");
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<WithdrawQuote | null>(null);
@@ -48,8 +48,7 @@ export default function WithdrawForm({ overview, onBusy }: { overview: FundsOver
   const outcome = result && (
     <div className="reply" role="status">
       <div>
-        {result.status === "completed" ? "Withdrawal completed" : "Withdrawal submitted and still pending. Check it before trying again"}
-        {result.simulated ? " (simulated)." : "."}
+        {result.status === "completed" ? "Withdrawal completed." : "Withdrawal submitted and still pending. Check it before trying again."}
       </div>
       {result.txHash && <div className="addr">{result.url ? <a href={result.url} target="_blank" rel="noreferrer noopener">{result.txHash}</a> : result.txHash}</div>}
     </div>
@@ -68,7 +67,7 @@ export default function WithdrawForm({ overview, onBusy }: { overview: FundsOver
             ["Review expires", new Date(quote.expiresAt).toLocaleTimeString()],
           ] as const).filter(([, v]) => v).map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}
         </tbody></table>
-        {!simulated && <div className="note">Withdrawals are final once confirmed on-chain.</div>}
+        <div className="note">Withdrawals are final once confirmed on-chain.</div>
         <div className="quote-actions">
           <button className="btn" disabled={!!busy} onClick={confirm}>{busy || "Confirm withdrawal"}</button>
           <button className="btn ghost" disabled={!!busy} onClick={() => setQuote(null)}>Back</button>
@@ -88,7 +87,7 @@ export default function WithdrawForm({ overview, onBusy }: { overview: FundsOver
           <label>
             Asset
             <select className="input" value={asset.assetId} disabled={!!busy} onChange={(e) => { setChosen(e.target.value); setAmount(""); setErr(""); }}>
-              {withdrawable.map((a) => <option key={a.assetId} value={a.assetId}>{a.symbol} {simulated ? "(simulated)" : `on ${a.chain}`}: {a.available}</option>)}
+              {withdrawable.map((a) => <option key={a.assetId} value={a.assetId}>{a.symbol} on {a.chain}: {a.available}</option>)}
             </select>
           </label>
           <label>

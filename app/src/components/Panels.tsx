@@ -1,38 +1,73 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { OrderRecord } from "@/app/api/truemarkets/store";
+import { StatusBadge, TxLinks } from "./Transaction";
 import type { Account } from "./types";
+import { REFRESH } from "./useQuotes";
+import { api } from "./wallet/WalletContext";
 
-function useFetch<T>(url: string, enabled: boolean) {
-  const [data, setData] = useState<T | null>(null);
-  const [err, setErr] = useState("");
-  useEffect(() => {
-    if (!enabled) return;
-    fetch(url).then(async (r) => { const j = await r.json(); r.ok ? setData(j) : setErr(j.error); });
-  }, [url, enabled]);
-  return { data, err };
-}
-
-/** `embedded` leaves out the heading, for use inside another page. */
+/** Orders placed by this account, refreshed so that pending ones gain their status and transaction hash.
+ *  `embedded` leaves out the heading, for use inside another page. */
 export function History({ account, embedded }: { account: Account | null; embedded?: boolean }) {
-  const { data } = useFetch<{ orders: any[] }>("/api/orders", !!account);
+  const [state, setState] = useState<{ userId: string; orders: OrderRecord[] } | null>(null);
+  const [error, setError] = useState("");
+  const userId = account?.userId;
+  const wanted = useRef(userId);
+  wanted.current = userId;
+
+  const load = useCallback(async () => {
+    if (!userId) return;
+    try {
+      const { orders } = await api<{ orders: OrderRecord[] }>("/api/orders");
+      if (wanted.current !== userId) return;
+      setError("");
+      setState({ userId, orders });
+    } catch (e) {
+      if (wanted.current === userId) setError((e as Error).message);
+    }
+  }, [userId]);
+  useEffect(() => {
+    setError("");
+    load();
+    const id = setInterval(load, REFRESH);
+    return () => clearInterval(id);
+  }, [load]);
+
   if (!account) return <div className="empty">Connect your wallet to see order history.</div>;
+  // Never show another account's orders while this one loads.
+  const orders = state?.userId === userId ? state?.orders : undefined;
   return (
     <>
       {!embedded && <h2>Order history</h2>}
-      <table className="data">
-        <thead><tr><th>Time</th><th>Side</th><th>Asset</th><th>Amount</th><th>Status</th><th>Transaction</th></tr></thead>
-        <tbody>
-          {(data?.orders ?? []).map((o) => (
-            <tr key={o.orderId}>
-              <td>{new Date(o.at).toLocaleString()}</td>
-              <td>{o.side.toUpperCase()}</td>
-              <td>{o.symbol}</td><td>{o.amount}</td><td>{o.status}</td>
-              <td>{o.txs.map((t: any) => <div key={t.hash}><a href={t.url} target="_blank" rel="noreferrer noopener">{t.hash.slice(0, 10)}…</a></div>)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {error && (
+        <div role="alert">
+          <span className="err">Could not {orders ? "refresh" : "load"} your orders: {error}</span>{" "}
+          <button className="link" onClick={load}>Retry</button>
+        </div>
+      )}
+      {!orders ? (
+        !error && <div className="empty">Loading…</div>
+      ) : orders.length === 0 ? (
+        <div className="empty">No orders yet. Ask the agent on Trade to buy a stock or ETF.</div>
+      ) : (
+        <table className="data">
+          <thead><tr><th>Time</th><th>Side</th><th>Asset</th><th>Amount</th><th>Network</th><th>Status</th><th>Transaction hash</th></tr></thead>
+          <tbody>
+            {orders.map((o) => (
+              <tr key={o.orderId} title={`Order ${o.orderId}`}>
+                <td>{new Date(o.at).toLocaleString()}</td>
+                <td><span className={`badge ${o.side}`}>{o.side.toUpperCase()}</span></td>
+                <td>{o.symbol}</td>
+                <td>{o.amount}</td>
+                <td>{o.chain || o.txs[0]?.chain || (o.venue === "cefi" ? "exchange" : "—")}</td>
+                <td><StatusBadge status={o.status} /></td>
+                <td><TxLinks txs={o.txs} venue={o.venue} status={o.status} short /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
     </>
   );
 }

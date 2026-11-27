@@ -105,19 +105,8 @@ export default function Portfolio({ account, onSelect }: {
   const total = view ? view.totalUsd : 0;
   const points = view?.history.slice(-(RANGES.find((r) => r.id === range)!.points)) ?? [];
 
-  let change: { usd: number; pct: number; label: string } | null = null;
-  if (view?.source === "simulated" && points.length > 1) {
-    const first = points[0];
-    const last = points[points.length - 1];
-    // Deposits and withdrawals move the value without being profit or loss.
-    const netFlow = (last.flow ?? 0) - (first.flow ?? 0);
-    const usd = last.value - first.value - netFlow;
-    const base = first.value + Math.max(0, netFlow);
-    change = { usd, pct: base ? usd / base : 0, label: range === "All" ? "all time" : `past ${range === "1W" ? "week" : "month"}` };
-  } else if (view?.change24h) {
-    change = { ...view.change24h, label: "past 24 hours" };
-  }
-
+  // The Gateway reports a rolling 24h change; the chart is not the account's own history, so none is derived from it.
+  const change = view?.change24h;
   const invested = view && total && view.cashUsd !== null ? Math.max(0, total - view.cashUsd) / total : 0;
   const assets = view?.holdings.filter((h) => h.kind !== "cash") ?? [];
   const byKind = KINDS.map((k) => ({ ...k, value: view?.holdings.filter((h) => h.kind === k.id).reduce((a, h) => a + (h.value ?? 0), 0) ?? 0 }))
@@ -157,7 +146,7 @@ export default function Portfolio({ account, onSelect }: {
           <div className="pf-value">{view || !account ? money(total) : "—"}</div>
           <div className="pf-line">
             <span className={change ? `pf-change ${tone(change.usd)}` : "pf-change muted"}>
-              {change ? <>{signed(change.usd)} ({percent(change.pct)}) <span className="muted">{change.label}</span></> : " "}
+              {change ? <>{signed(change.usd)} ({percent(change.pct)}) <span className="muted">past 24 hours</span></> : " "}
             </span>
             <div className="pf-ranges" role="group" aria-label="Chart range">
               {RANGES.map((r) => (
@@ -172,7 +161,7 @@ export default function Portfolio({ account, onSelect }: {
               {view ? <div className="pf-placeholder"><span className="muted">Not enough price history to draw a chart.</span></div> : placeholder("Connect a Wallet", "Connect your wallet to view your portfolio")}
             </div>
           )}
-          {view && view.historyKind === "holdings" && <div className="note">Chart: today&apos;s holdings valued at past daily closes. It is not your account history.</div>}
+          {view && <div className="note">Chart: today&apos;s holdings valued at past daily closes. It is not your account history.</div>}
         </section>
 
         <aside className="pf-overview" aria-label="Overview">
@@ -262,7 +251,7 @@ export default function Portfolio({ account, onSelect }: {
                 })}
               </tbody>
             </table>
-            {rows.length === 0 && <div className="empty">{view.holdings.length ? "Only dust here. Untick Hide Dust to see it." : "No balances yet."}</div>}
+            {rows.length === 0 && <div className="empty">{view.holdings.length ? "Only dust here. Untick Hide Dust to see it." : "No balances yet. Deposit funds to start trading."}</div>}
             {rows.length > 0 && assets.length === 0 && <div className="empty">No positions yet. Ask the agent on Trade to buy a stock or ETF.</div>}
           </div>
         )}

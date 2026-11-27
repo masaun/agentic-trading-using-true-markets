@@ -4,9 +4,25 @@ export interface Account {
   /** True Markets wallets. */
   wallets: { address: string; chain_family: string }[];
   /** Browser wallet that owns the account. */
-  externalWallet?: string;
-  mock: boolean;
+  externalWallet: string;
   createdAt: string;
+}
+
+/** An on-chain transaction on a mainnet. `url` is its block-explorer page, absent for a chain with no known explorer. */
+export interface TxLink {
+  chain: string;
+  hash: string;
+  url?: string;
+}
+
+/** The signed-in wallet's record in the on-chain registry on Base. */
+export interface RegistryInfo {
+  /** "off": no registry configured. "mismatch": other wallets are recorded. */
+  status: "off" | "no-account" | "unlinked" | "linked" | "mismatch";
+  /** The registry contract on the block explorer. */
+  url?: string;
+  /** The transaction that records the link, for the signed-in wallet to send. */
+  link?: { chain: EvmChain; to: `0x${string}`; data: `0x${string}` };
 }
 
 export interface TokenBalance {
@@ -47,11 +63,10 @@ export interface WithdrawAsset {
 }
 
 export interface FundsOverview {
-  simulated: boolean;
   /** Browser wallet that owns the account: the source of deposits and the destination of withdrawals. */
   wallet: string;
-  /** True Markets EVM wallet; null in Simulation mode. */
-  depositAddress: string | null;
+  /** True Markets EVM wallet. */
+  depositAddress: string;
   depositAssets: DepositAsset[];
   withdrawable: WithdrawAsset[];
   /** Balances that cannot be sent to an EVM wallet (for example on Solana). */
@@ -68,14 +83,12 @@ export interface WithdrawQuote {
   fee?: string;
   received?: string;
   expiresAt: string;
-  simulated: boolean;
 }
 
 export interface WithdrawResult {
   status: "completed" | "pending";
   txHash?: string;
   url?: string;
-  simulated: boolean;
 }
 
 export interface Stock {
@@ -86,7 +99,7 @@ export interface Stock {
   icon?: string;
   /** Exchange-traded fund rather than a company's stock; absent when the catalog could not say. */
   etf?: boolean;
-  /** Token contract address; absent in Simulation mode. */
+  /** Token contract address, when the catalog has one. */
   address?: string;
 }
 

@@ -1,6 +1,6 @@
 import type { Chain } from "viem";
-import { arbitrum, arbitrumSepolia, base, baseSepolia, mainnet, optimism, optimismSepolia, polygon, polygonAmoy, robinhood, sepolia } from "viem/chains";
-import { KNOWN_CHAINS, normalizeChain } from "./explorer";
+import { arbitrum, base, mainnet, optimism, polygon, robinhood } from "viem/chains";
+import { KNOWN_CHAINS, TEST_NETWORK_WORDS, isTestNetwork, normalizeChain } from "./explorer";
 import type { ChainOption } from "../agent/types";
 import type { EvmChain } from "@/components/types";
 
@@ -22,31 +22,23 @@ export function evmChain(name: string | null | undefined): EvmChain | undefined 
 
 // ---------------------------------------------------------------- chains named by the user
 
-/** EVM chain ids by canonical chain name. Solana networks have none. */
-const CHAIN_IDS: Record<string, number> = {
-  ...Object.fromEntries(Object.entries(CHAINS).map(([name, c]) => [name, c.id])),
-  "ethereum-sepolia": sepolia.id,
-  "base-sepolia": baseSepolia.id,
-  "arbitrum-sepolia": arbitrumSepolia.id,
-  "optimism-sepolia": optimismSepolia.id,
-  "polygon-amoy": polygonAmoy.id,
-};
+/** EVM chain ids by canonical chain name. Solana has none. */
+const CHAIN_IDS: Record<string, number> = Object.fromEntries(Object.entries(CHAINS).map(([name, c]) => [name, c.id]));
 
 /** Other ways people write a chain (lower case, space-separated). */
 const ALIASES: Record<string, string> = {
   eth: "ethereum", sol: "solana", arb: "arbitrum", op: "optimism",
   "arbitrum one": "arbitrum", "op mainnet": "optimism", "robinhood chain": "robinhood",
-  sepolia: "ethereum-sepolia", "eth sepolia": "ethereum-sepolia", "ethereum testnet": "ethereum-sepolia",
-  "base testnet": "base-sepolia", "arb sepolia": "arbitrum-sepolia", "arbitrum testnet": "arbitrum-sepolia",
-  "op sepolia": "optimism-sepolia", "optimism testnet": "optimism-sepolia",
-  amoy: "polygon-amoy", "polygon testnet": "polygon-amoy", devnet: "solana-devnet",
 };
+
+/** A test network as written, with the chain it belongs to if named: "base sepolia", "solana devnet", "testnet". */
+const TEST_PHRASE = new RegExp(`\\b(?:(?:ethereum|eth|base|arbitrum|arb|optimism|op|polygon|solana|sol|robinhood) )?(?:${TEST_NETWORK_WORDS})\\b`, "g");
 
 const spaced = (s: string) => s.toLowerCase().replace(/[\s_-]+/g, " ").trim();
 
 /** Every accepted spelling -> canonical id. `listed` adds the catalog's own chain names. */
 function spellings(listed: string[]) {
-  const ids = [...KNOWN_CHAINS, ...Object.keys(CHAIN_IDS), "solana-testnet", ...listed.map(normalizeChain)];
+  const ids = [...KNOWN_CHAINS, ...Object.keys(CHAIN_IDS), ...listed.map(normalizeChain)];
   return new Map<string, string>([...Object.entries(ALIASES), ...ids.map((id) => [spaced(id), id] as [string, string])]);
 }
 
@@ -73,6 +65,7 @@ export function chainOption(chain: string): ChainOption {
  * Distinct chains named in an order such as "buy $50 of AAPL on Base" or "... chain ID 8453".
  * Strict on purpose, because asking is cheaper than guessing: a one-word name only counts next to a marker
  * ("on X", "or X", "X network", "chain: X", ", X" at the end), so "buy $50 of Robinhood" names no chain.
+ * A test network is returned as itself (never as its mainnet), so the caller can refuse it.
  */
 export function chainsInText(text: string, listed: string[] = []): string[] {
   let t = spaced(text);
@@ -81,11 +74,17 @@ export function chainsInText(text: string, listed: string[] = []): string[] {
   for (const m of t.matchAll(/\b(?:chain|network) ?(?:id)? ?(?:[:#=]|is\b)? ?(\d{1,10})\b/g)) found.add(fromId(Number(m[1])));
   for (const m of t.matchAll(/\b(?:on|via) (\d{3,10})\b/g)) if (isKnownId(Number(m[1]))) found.add(fromId(Number(m[1])));
 
+  // First, blanking each match, so "base sepolia" is never also read as "base".
+  t = t.replace(TEST_PHRASE, (m) => {
+    found.add(normalizeChain(m));
+    return " ".repeat(m.length);
+  });
+
   const names = spellings(listed);
-  // Longest first, blanking each match, so "base sepolia" is not also read as "base" and "sepolia".
+  // Longest first, blanking each match, so "arbitrum one" is not also read as "arbitrum".
   for (const name of [...names.keys()].sort((a, b) => b.length - a.length)) {
-    // Multi-word names and testnet names cannot be mistaken for a company or a ticker.
-    const distinct = name.includes(" ") || /^(sepolia|devnet|amoy)$/.test(name);
+    // Multi-word names cannot be mistaken for a company or a ticker.
+    const distinct = name.includes(" ");
     const re = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
     for (const m of t.matchAll(re)) {
       const before = t.slice(0, m.index);
@@ -102,7 +101,7 @@ export function chainsInText(text: string, listed: string[] = []): string[] {
   return [...found];
 }
 
-/** The chain, if the whole message is just one ("Base", "on Solana please", "84532"). Answers "which chain?". */
+/** The chain, if the whole message is just one ("Base", "on Solana please", "8453"). Answers "which chain?". */
 export function chainAnswer(text: string, listed: string[] = []): string | undefined {
   const rest = spaced(text)
     .replace(/[.,!?:;#=()"'’]/g, " ")
@@ -113,5 +112,7 @@ export function chainAnswer(text: string, listed: string[] = []): string | undef
     // A bare number is a chain only if it is a known id, or the message says it is a chain.
     return isKnownId(Number(rest)) || /chain|network/i.test(text) ? fromId(Number(rest)) : undefined;
   }
+  // A test network answers the question too, and is then refused.
+  if (isTestNetwork(rest) && rest.split(" ").length <= 3) return normalizeChain(rest);
   return spellings(listed).get(rest);
 }

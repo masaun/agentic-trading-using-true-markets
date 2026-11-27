@@ -26,6 +26,8 @@ A chat order must name a chain or chain ID. Otherwise the Agent asks, and the us
 | Ask | No chain, more than one, or one that does not list the ticker: the order is held and the chat shows a button for each chain that lists it | [pending.ts](../pending.ts) (`saveDraft`) |
 | Resume | The next message, if it is just a chain name or ID, runs `trade` on that chain without calling the LLM. Any other message drops the held order | [../index.ts](../index.ts), `chainAnswer` |
 
-The app holds one waiting order per user for 5 minutes, in server memory. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first listing.
+A test network named in the prompt ("on Base Sepolia") is refused and the Agent asks for a mainnet chain. It is never read as the mainnet of the same name.
+
+The app holds one waiting order per user for 5 minutes, in server memory. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first on-chain listing, with real funds once the quote is confirmed.
 
 The LLM never receives credentials or signer keys; signing happens only after the wallet owner clicks **Sign** on the quote (`confirm` / `POST /api/agent/confirm`); the LLM can only produce the quote.

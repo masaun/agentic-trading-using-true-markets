@@ -7,7 +7,7 @@ import type { Account } from "./types";
 
 interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; chains?: ChainOption[]; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
-const EXAMPLES = ["Buy $50 of AAPL", "Buy 2 shares of SPY", "Sell $25 of TSLA"];
+const EXAMPLES = ["Buy $50 of SPY", "Buy 2 shares of NVDA", "Sell $25 of TSLA"];
 
 export default function Chat({ account, walletConnected, onSymbol }: { account: Account | null; walletConnected: boolean; onSymbol: (s: string) => void }) {
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -104,7 +104,7 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
                       ["Action", <span className={`badge ${t.quote.side}`} key="a">{t.quote.side.toUpperCase()}</span>],
                       ["Asset", `${t.quote.symbol} (${t.quote.assetClass})`],
                       ["Amount", t.quote.amount],
-                      ["Network / venue", `${t.quote.chain} · ${t.quote.venue}`],
+                      ["Network / venue", `${t.quote.chain || "exchange"} · ${t.quote.venue}`],
                       ["Quote expires", new Date(t.quote.expiresAt).toLocaleTimeString()],
                     ] as [string, React.ReactNode][]).map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}
                   </tbody></table>
@@ -115,7 +115,7 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
                     </div>
                   )}
                   {t.decided === "cancelled" && <div className="note">Cancelled. Nothing was executed.</div>}
-                  {t.quote.simulated && <div className="note">⚠ Simulation mode: nothing real will be traded.</div>}
+                  {!t.decided && <div className="note">⚠ Real transaction: Sign executes this order with real funds.</div>}
                 </div>
               )}
               {t.result && <ResultTable r={t.result} />}
@@ -137,7 +137,7 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
         <div ref={end} />
       </div>
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(text); }}>
-        <input className="input" value={text} onChange={(e) => setText(e.target.value)} disabled={!account || busy} placeholder={account ? "e.g. Buy $50 of AAPL" : walletConnected ? "Create your True Markets wallet first" : "Connect a wallet first"} maxLength={500} />
+        <input className="input" value={text} onChange={(e) => setText(e.target.value)} disabled={!account || busy} placeholder={account ? "e.g. Buy $50 of SPY" : walletConnected ? "Create your True Markets wallet first" : "Connect a wallet first"} maxLength={500} />
         <button className="btn" disabled={!account || busy || !text.trim()}>Send</button>
       </form>
     </>

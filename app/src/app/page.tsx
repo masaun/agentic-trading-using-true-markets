@@ -16,8 +16,8 @@ import { useWallet } from "@/components/wallet/WalletContext";
 
 export default function Home() {
   const [view, setView] = useState<View>("trade");
-  const [symbol, setSymbol] = useState("AAPL");
-  const { account, address, mock, ready } = useWallet();
+  const [symbol, setSymbol] = useState("SPY");
+  const { account, address, configured, ready } = useWallet();
   const { stocks, loading } = useStocks();
 
   return (
@@ -25,7 +25,8 @@ export default function Home() {
       <Sidebar view={view} onChange={setView} />
       <header className="topbar">
         <h1>Agentic Trading <span className="muted">on True Markets</span></h1>
-        {mock && <span className="pill warn" title="No Gateway credentials configured: orders are simulated and tx hashes are fake">Simulation mode</span>}
+        <span className="pill" title="Orders, deposits and withdrawals are real transactions on mainnet">Mainnet · real funds</span>
+        {ready && !configured && <span className="pill warn" title="Set TM_ORGANIZATION_ID, TM_API_KEY_ID and TM_API_PRIVATE_KEY on the server, then restart it">Trading unavailable: credentials missing</span>}
         <TickerTape stocks={stocks} onPick={(s) => { setSymbol(s); setView("trade"); }} />
         {ready && <ConnectButton onNavigate={setView} />}
       </header>

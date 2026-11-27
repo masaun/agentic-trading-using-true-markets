@@ -18,10 +18,9 @@ export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
   const period = periodOf(periodId);
   const [last, setLast] = useState<{ symbol: string; quote?: Quote } | null>(null);
   /** What the series on screen is; stale until its key matches the selection. */
-  const [view, setView] = useState<{ key: string; status: "ok" | "empty" | "error"; indicative: boolean } | null>(null);
+  const [view, setView] = useState<{ key: string; status: "ok" | "empty" | "error"; noData?: boolean } | null>(null);
   const key = `${symbol}:${periodId}`;
   const status = view?.key === key ? view.status : "loading";
-  const indicative = status === "ok" && !!view?.indicative;
   const quote = last?.symbol === symbol ? last.quote : undefined;
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
@@ -58,10 +57,10 @@ export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
           series.current.setData(j.data);
           if (first) chart.current?.timeScale().fitContent();
           setLast({ symbol, quote: j.quote });
-          setView({ key: `${symbol}:${periodId}`, status: j.data.length ? "ok" : "empty", indicative: !!j.indicative });
+          setView({ key: `${symbol}:${periodId}`, status: j.data.length ? "ok" : "empty", noData: !!j.noData });
         })
         // A failed refresh keeps what is on screen.
-        .catch(() => { if (!off && first) setView({ key: `${symbol}:${periodId}`, status: "error", indicative: false }); });
+        .catch(() => { if (!off && first) setView({ key: `${symbol}:${periodId}`, status: "error" }); });
     load(true);
     // Stay in step with the ticker tape; a refresh keeps the user's zoom.
     const id = setInterval(() => load(false), REFRESH);
@@ -101,16 +100,14 @@ export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
           {status !== "ok" && (
             <div className="chart-message" role="status">
               {status === "loading" && "Loading prices…"}
-              {status === "empty" && `No price data for the ${period.past}. Try a longer period.`}
+              {status === "empty" && (view?.noData ? "No True Markets market data for this ticker." : `No price data for the ${period.past}. Try a longer period.`)}
               {status === "error" && "Prices are unavailable right now."}
             </div>
           )}
         </div>
       </div>
       <div className="note">
-        {indicative
-          ? "No True Markets market data for this ticker — showing an indicative simulated series. The executed price comes from the order quote."
-          : `${period.every} prices from the True Markets Market Data API${period.step < 86400 ? " (times in UTC)" : ""}. The executed price comes from the order quote.`}
+        {`${period.every} prices from the True Markets Market Data API${period.step < 86400 ? " (times in UTC)" : ""}. The executed price comes from the order quote.`}
       </div>
     </>
   );

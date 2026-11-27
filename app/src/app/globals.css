@@ -122,6 +122,7 @@ table.data th, table.data td { text-align: left; padding: 8px 10px; border-botto
 a { color: var(--accent); }
 .badge { padding: 1px 8px; border-radius: 99px; font-size: 12px; background: var(--panel2); }
 .badge.ok { color: var(--ok); } .badge.buy { color: var(--ok); } .badge.sell { color: var(--bad); }
+.badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); }
 .composer { padding: 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
 .empty { color: var(--muted); padding: 24px 16px; text-align: center; }
 .modal-bg { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 10; }

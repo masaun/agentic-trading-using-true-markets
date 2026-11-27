@@ -17,6 +17,9 @@
 .funds-route dd { margin: 0 0 6px; }
 .funds-form .btn.ghost:disabled, .funds-form .btn:disabled { cursor: not-allowed; }
 .funds-actions { display: flex; gap: 8px; }
+.registry { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--panel2); font-size: 13px; }
+.registry .badge { background: var(--panel); }
+.registry-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 /* Account menu: a popover with a caret under the connected wallet button. */
 .account { position: relative; }

@@ -26,7 +26,6 @@ export default function FundsModal({ tab, onTab, onClose }: { tab: FundsTab; onT
           <button key={id} type="button" className={`btn ${tab === id ? "" : "ghost"}`} aria-pressed={tab === id} disabled={locked} onClick={() => onTab(id)}>{label}</button>
         ))}
       </div>
-      {overview?.simulated && <div className="note">⚠ Simulation mode: nothing is sent on-chain and no tokens leave your wallet.</div>}
       {err && (
         <>
           <div className="err" role="alert">{err}</div>

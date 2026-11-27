@@ -1,9 +1,8 @@
 import { listStocks } from "./catalog";
-import { isMock } from "./client";
+import { gatewayUrl } from "./config";
 import { weeklyQuotes } from "./market";
 import type { Stock } from "@/components/types";
 
-const BASE = process.env.TM_BASE_URL ?? "https://api.truemarkets.co";
 const TTL = 60_000;
 
 /** A catalog entry with market data; price fields are absent when the Market Data API has no series. */
@@ -34,7 +33,7 @@ async function listingDetails() {
   const supply = new Map<string, number>();
   let complete = false;
   try {
-    const res = await fetch(`${BASE}/v1/gateway/assets`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const res = await fetch(`${gatewayUrl()}/v1/gateway/assets`, { cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (res.ok) {
       for (const a of ((await res.json()).data ?? []) as Listing[]) {
         if (a.asset_class === "crypto") continue;
@@ -56,14 +55,12 @@ let pending: Promise<Overview> | null = null;
 
 async function build(): Promise<Overview> {
   const [stocks, details] = await Promise.all([listStocks(), listingDetails()]);
-  // Live catalog symbols are the listings themselves; the simulator's plain tickers need the tokenized variants.
-  const prices = await weeklyQuotes(stocks.map((s) => s.symbol), !isMock());
+  const prices = await weeklyQuotes(stocks.map((s) => s.symbol));
   const markets = stocks.map((stock): Market => {
     const quote = prices.quotes[stock.symbol];
     if (!quote) return stock;
-    const { listing, ...data } = quote;
-    const circulating = details.supply.get(listing);
-    return { ...stock, ...data, value: circulating ? circulating * data.price : undefined };
+    const circulating = details.supply.get(stock.symbol);
+    return { ...stock, ...quote, value: circulating ? circulating * quote.price : undefined };
   });
   const data = { markets, complete: details.complete && prices.complete };
   if (data.complete) cache = { data, exp: Date.now() + TTL };

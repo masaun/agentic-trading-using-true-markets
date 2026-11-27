@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { isHex, verifyMessage } from "viem";
-import { isMock } from "@/app/api/truemarkets/client";
+import { missingCredentials } from "@/app/api/truemarkets/config";
 import { getUserByWallet, publicUser } from "@/app/api/truemarkets/store";
 import { sameOrigin, startSession } from "../../../session";
 import { takeChallenge } from "../challenges";
@@ -19,6 +19,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "The signature does not match this wallet. Smart contract wallets are not supported yet." }, { status: 401 });
   }
   await startSession({ kind: "wallet", address: challenge.address });
-  const user = await getUserByWallet(challenge.address, isMock());
-  return NextResponse.json({ wallet: challenge.address, user: user ? publicUser(user) : null, mock: isMock() });
+  const user = await getUserByWallet(challenge.address);
+  return NextResponse.json({ wallet: challenge.address, user: user ? publicUser(user) : null, configured: missingCredentials().length === 0 });
 }
