@@ -15,6 +15,8 @@ export interface Asset {
   address?: string | null;
   decimals?: number;
   stable?: boolean;
+  /** "stock" (tokenized equities, ETFs included) or "crypto". */
+  asset_class?: string;
 }
 
 /** A send from a user's wallet (the fields this app reads). */
@@ -44,6 +46,29 @@ export interface GatewayOrder {
   tx_hash?: string | null;
   explorer_url?: string | null;
   failure_reason?: string | null;
+}
+
+/** `POST /v1/gateway/quotes`: a non-binding price preview. */
+export interface MarketQuote {
+  /** Expected base asset quantity. */
+  qty: string;
+  price: string;
+  /** Expected quote asset (dollar) amount, before fees. */
+  notional: string;
+  fee: string;
+}
+
+/** A row of `GET /v1/gateway/orders` (the fields this app reads). */
+export interface ListedOrder {
+  order_id: string;
+  status: string;
+  qty?: string;
+  qty_unit?: "base" | "quote";
+  executed_qty?: string;
+  executed_vwap?: string;
+  quote_asset?: string;
+  created_at?: string;
+  updated_at: string;
 }
 
 export class TMError extends Error {
@@ -161,15 +186,36 @@ export async function getGatewayPortfolio(user: StoredUser) {
   return call("/v1/gateway/portfolio", { onBehalfOf: user.userId });
 }
 
-export async function placeOrder(
-  user: StoredUser,
-  body: { asset_id: string; qty: number; qty_unit: "quote" | "base"; side: "buy" | "sell" },
-) {
+export interface OrderRequest {
+  asset_id: string;
+  chain: string;
+  /** Decimal string. */
+  qty: string;
+  /** An on-chain market buy is sized in the quote asset (dollars), a sell in the base asset (tokens). */
+  qty_unit: "quote" | "base";
+  side: "buy" | "sell";
+}
+
+/** Prices an order without creating one. */
+export async function getQuote(body: Pick<OrderRequest, "asset_id" | "qty" | "qty_unit" | "side">): Promise<MarketQuote> {
+  return call("/v1/gateway/quotes", { method: "POST", body });
+}
+
+/**
+ * An on-chain market order. `venue` is pinned: left to its default ("smart") the Gateway may send the order to its
+ * exchange, which can execute it at once, without a signature.
+ */
+export async function placeOrder(user: StoredUser, body: OrderRequest) {
   return call("/v1/gateway/orders", {
     method: "POST",
     onBehalfOf: user.userId,
-    body: { ...body, type: "market" },
+    body: { ...body, type: "market", venue: "defi" },
   });
+}
+
+/** The user's orders, newest first, 100 a page. Orders that were never executed are not listed. */
+export async function listOrders(user: StoredUser, cursor?: string): Promise<{ data?: ListedOrder[]; pagination?: { next_cursor?: string | null } }> {
+  return call(`/v1/gateway/orders?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`, { onBehalfOf: user.userId });
 }
 
 /** Sign every returned payload with the user's signer key, then execute. */

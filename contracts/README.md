@@ -1,8 +1,8 @@
 # True Markets Wallet Registry
 
-A Solidity contract on **Base mainnet** that records which True Markets wallets belong to a connected (browser) wallet. When a user creates a True Markets wallet in the [app](../app/README.md#wallet-link-on-base), their connected wallet sends one transaction that stores the link.
+A Solidity contract on **Base mainnet** that records which True Markets wallets belong to a connected (browser) wallet, and the [trading policy](#trading-policy) that wallet sets for them. When a user creates a True Markets wallet in the [app](../app/README.md#wallet-link-on-base), their connected wallet sends one transaction that stores the link. Saving on the app's [Policy page](../app/README.md#trading-policy) sends another.
 
-**Deployment status: not deployed yet.** After deploying, record the address here and set it in the app.
+**Deployment status: not deployed yet.** A dry run (`forge script` without `--broadcast`) prints an address but deploys nothing. After deploying, record the address here and set it in the app.
 
 | Network | Chain ID | Address |
 | --- | --- | --- |
@@ -37,6 +37,52 @@ A link needs two proofs:
 
 Signed data: `LinkWallet(address connectedWallet,address evmWallet,bytes32 solanaWallet,uint256 deadline)`, domain `TrueMarketsWalletRegistry` version `1`, bound to the chain ID and contract address. The app's approvals expire after 10 minutes.
 
+## Trading policy
+
+```mermaid
+sequenceDiagram
+  participant U as Connected wallet
+  participant S as Next.js server
+  participant R as Registry (Base)
+  S->>U: setPolicy() call data (after a dry run)
+  U->>R: setPolicy(evmWallet, policy)
+  R-->>R: Caller linked to evmWallet? Values valid?
+  R-->>R: Store, emit PolicySet
+  S->>R: policyOf(connectedWallet, evmWallet)
+  R-->>S: policy, updatedAt
+```
+
+A policy is stored under **(connected wallet, True Markets EVM wallet)**. The contract only keeps it: the app reads it and enforces it, and the contract cannot restrict orders itself.
+
+| Property | How |
+| --- | --- |
+| Only the connected wallet can write it | Records are keyed by `msg.sender`. Neither the owner nor the attestor can create or change one |
+| Tied to an attested True Markets wallet | `setPolicy` requires the caller's current link to name that `evmWallet` |
+| Outlives the link | `unlink()` and `revoke()` leave the policy readable. It can be changed again only after relinking |
+| Replaced as a whole | Each call overwrites every field and sets `updatedAt` to the block time |
+| Readable by anyone | `policyOf` returns zeros (`updatedAt == 0`) when no policy was set |
+
+| Field | Type | Meaning | Accepted |
+| --- | --- | --- | --- |
+| `enabled` | `bool` | False pauses all orders | Any |
+| `sides` | `uint8` | Bits: 1 buy, 2 sell | 1 to 3 |
+| `assetClasses` | `uint8` | Bits: 1 stock, 2 crypto | 1 to 3 |
+| `anyChain` | `bool` | Every chain is allowed | True only with `chains == 0` |
+| `chains` | `uint16` | Bits: 1 solana, 2 base, 4 robinhood, 8 hypercore-spot | Non-zero unless `anyChain`. The app ignores unknown bits, so they allow nothing |
+| `maxOrderCents` | `uint64` | Limit per order, US cents | 0 = none |
+| `dailyCents` | `uint64` | Limit per 24 hours, US cents | 0 = none |
+| `dailyOrders` | `uint16` | Orders per 24 hours | 0 (none) to 100 |
+| `allowedSymbols` | `bytes12[]` | Left-aligned ASCII tickers; empty = any | Up to 50, none zero |
+| `blockedSymbols` | `bytes12[]` | Tickers that may not be traded | Up to 50, none zero |
+
+Gas of `setPolicy`, measured on a local chain (the wallet also pays Base's L1 data fee):
+
+| Tickers (allowed + blocked) | First save | Saving the same values again |
+| --- | --- | --- |
+| None | about 82,000 | about 42,000 |
+| 5 + 5 | about 222,000 | about 63,000 |
+| 50 + 50 | about 1,113,000 | about 226,000 |
+
 ## Contract
 
 [TrueMarketsWalletRegistry.sol](src/TrueMarketsWalletRegistry.sol), built on OpenZeppelin `Ownable2Step`, `EIP712` and `ECDSA`. It is not upgradeable, holds no funds and grants no control over any wallet.
@@ -47,12 +93,14 @@ Signed data: `LinkWallet(address connectedWallet,address evmWallet,bytes32 solan
 | `unlink()` | Connected wallet | Removes its link, after which it can link again |
 | `linkOf(connectedWallet)` | Anyone | `(evmWallet, linkedAt, solanaWallet)`; zeros if not linked |
 | `connectedWalletOf(evmWallet)` | Anyone | Reverse lookup of a True Markets EVM wallet |
+| `setPolicy(evmWallet, policy)` | Connected wallet, linked to `evmWallet` | Stores its [trading policy](#trading-policy) |
+| `policyOf(connectedWallet, evmWallet)` | Anyone | `(policy, updatedAt)`; `updatedAt` is zero if never set |
 | `linkDigest(...)` | Anyone | The EIP-712 digest the attestor signs |
 | `setAttestor(newAttestor)` | Owner | Rotates the signing key; unused old approvals stop working |
 | `revoke(connectedWallet)` | Owner | Removes a wrong link |
 | `transferOwnership` / `acceptOwnership` | Owner / new owner | Two-step handover |
 
-Rules: one link per connected wallet, and one connected wallet per True Markets EVM wallet. `solanaWallet` is the 32-byte public key (zero if none); it has no reverse lookup. Events: `WalletLinked`, `WalletUnlinked`, `AttestorChanged`.
+Rules: one link per connected wallet, and one connected wallet per True Markets EVM wallet. `solanaWallet` is the 32-byte public key (zero if none); it has no reverse lookup. Events: `WalletLinked`, `WalletUnlinked`, `PolicySet`, `AttestorChanged`. Errors for policies: `NotLinked`, `WalletMismatch`, `InvalidPolicy`.
 
 ## Setup and tests
 
@@ -67,7 +115,7 @@ forge test
 
 ## Deploy to Base mainnet
 
-Deployment is a one-time, manual step: the app never deploys a contract. It costs real ETH (a simulation on 2026-11-26 estimated 1.6M gas, about 0.00002 ETH at that moment's gas price, before Base's L1 data fee).
+Deployment is a one-time, manual step: the app never deploys a contract. It costs real ETH: Foundry measures about 2.1M gas for this version. Check the cost the simulation prints before broadcasting.
 
 1. Prepare three keys:
 
@@ -107,12 +155,12 @@ Deployment is a one-time, manual step: the app never deploys a contract. It cost
    cast call <REGISTRY> "attestor()(address)" --rpc-url https://mainnet.base.org
    ```
 
-5. Add to `app/.env.local` and restart the app:
+5. Add to `app/.env.local` and restart the app. From then on, policies are saved to and read from the contract:
 
    ```bash
    WALLET_REGISTRY_ADDRESS=<REGISTRY>
    WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY=<ATTESTOR_PRIVATE_KEY>
-   BASE_RPC_URL=<your Base RPC>   # optional; the public endpoint is rate limited
+   BASE_RPC_URL=<your Base RPC>   # optional; the public endpoint is rate limited. Orders are checked against it
    ```
 
 The script refuses chains other than Base mainnet (8453) and local Anvil (31337). Foundry writes deployment records to `broadcast/`, which is git-ignored, so keep the address in the table above.
@@ -121,10 +169,12 @@ The script refuses chains other than Base mainnet (8453) and local Anvil (31337)
 
 - **The deployer key is stored in plain text** in `contracts/.env`. Git ignores the file, but anyone or any program that can read it can spend the account's funds. Use a dedicated key with only a little ETH, never the owner's or attestor's, and delete the value after deploying. A variable of the same name already set in your shell takes precedence over `.env`.
 - **The record is public and permanent.** It ties the user's address to their True Markets wallets, and therefore to their deposits and trades on-chain. `unlink()` clears the current state but not past events or calldata. The app says so before creating a wallet, and the user can reject the transaction.
+- **Policies are public too**, including limits and ticker lists. Every earlier version stays in past calldata. The Policy page says so before saving.
+- **A policy is only as binding as the app.** Anyone holding the signer key and API key can trade without reading it.
 - **Trust.** The contract proves the connected wallet's consent; that the True Markets wallets are really theirs rests on the attestor. Whoever holds the attestor key can approve false links for their own transactions, including claiming someone else's True Markets wallet. If it leaks, call `setAttestor` and `revoke` the bad links.
-- The owner can change the attestor and remove links, but cannot create or edit one directly. An owner who sets their own attestor can approve links, so protect that key too.
+- The owner can change the attestor and remove links, but cannot create or edit one directly. An owner who sets their own attestor can approve links, so protect that key too. Neither can write a policy.
 - The contract has not been audited.
 
 ## What has been tested
 
-On 2026-11-26: the Foundry tests (including a fuzz test), a simulated deployment against Base mainnet, and a browser run of the app on a local fork of Base with a test wallet and a stand-in for the True Markets API (link after creation, rejection then retry, wrong attestor, Simulation mode, registry off; the app has since dropped Simulation mode). Not tested: a real deployment, a real wallet extension or live True Markets accounts.
+On 2026-11-27: the Foundry tests (including fuzz tests of links and policies), and the app against a local chain with Base's chain ID: linking, saving and reading policies through a test wallet in a browser, direct contract writes, and an unreadable or wrong-network RPC. On 2026-11-26, before policies were added: a simulated deployment against Base mainnet and a browser run on a local fork of Base. Not tested: a real deployment, a real wallet extension or live True Markets accounts.

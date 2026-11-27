@@ -36,7 +36,7 @@ npm run cli -- orders --limit 5                         # status and explorer li
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
 
-Without `--chain`, the terminal and HTTP callers use the first on-chain listing. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
+Without `--chain`, the terminal and HTTP callers use the first listing the policy allows. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
 
 ## True Markets APIs behind each command
 
@@ -44,15 +44,15 @@ Without `--chain`, the terminal and HTTP callers use the first on-chain listing.
 
 | Command | True Markets calls |
 | --- | --- |
-| `trade` | `GET /v1/gateway/assets`, then `POST /v1/gateway/orders` for the quote (`--dry-run` stops before it). An order in shares also calls `GET /v1/defi/market/prices/history/batch` to estimate its USD value |
-| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found (`--cancel` calls none) |
+| `trade` | `GET /v1/gateway/assets`; `POST /v1/gateway/quotes` for a share buy or any sell; then `POST /v1/gateway/orders` (`venue: "defi"`) for the quote (`--dry-run` stops before it). With a 24-hour limit, also `GET /v1/gateway/orders` |
+| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found; first `GET /v1/gateway/orders` if the policy has a 24-hour limit (`--cancel` calls none) |
 | `balances` | `GET /v1/gateway/balances` |
-| `assets` | `GET /v1/gateway/assets` |
+| `assets` | `GET /v1/gateway/assets` (on-chain spot listings only are shown) |
 | `price` | `GET /v1/defi/market/prices/candles` |
 | `orders` | `GET /v1/gateway/orders/{id}` for recent orders that have not settled |
 | `order` | `GET /v1/gateway/orders/{id}` |
 | `account` | None (read from the server's user store) |
-| `policy` | None (read from the server's user store) |
+| `policy` | `GET /v1/gateway/orders` for the usage; the policy itself comes from Base or the user store |
 | `skill` | None (reads the skill's Markdown files) |
 
 Calls that need credentials use an org token, and per-user calls add `TM-On-Behalf-Of`. See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.

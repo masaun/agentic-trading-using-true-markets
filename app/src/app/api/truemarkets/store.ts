@@ -16,7 +16,7 @@ export interface OrderRecord {
   symbol: string;
   side: string;
   amount: string;
-  /** USD value counted by the 24-hour policy limit; an estimate for an order given in shares. */
+  /** USD value counted by the 24-hour policy limit while the Gateway does not list the order. */
   usd?: number;
   status: string;
   chain?: string;
@@ -36,7 +36,7 @@ export interface StoredUser {
   signer: SignerKeypair;
   createdAt: string;
   orders: OrderRecord[];
-  /** Set on the Policy page. Absent: no restriction beyond the built-in checks. */
+  /** Saved on the Policy page while no registry is configured. A record on Base replaces it (see policy/source.ts). */
   policy?: TradingPolicy;
 }
 
@@ -108,9 +108,6 @@ export async function saveUser(u: StoredUser) {
   });
 }
 
-/** Orders kept per user. */
-export const HISTORY_LIMIT = 100;
-
 export async function saveTradingPolicy(userId: string, policy: TradingPolicy) {
   await updateUser(userId, (u) => {
     u.policy = policy;
@@ -123,7 +120,7 @@ export async function saveOrder(userId: string, rec: OrderRecord) {
     const orders = u.orders ?? [];
     u.orders = orders.some((o) => o.orderId === rec.orderId)
       ? orders.map((o) => (o.orderId === rec.orderId ? rec : o))
-      : [rec, ...orders].slice(0, HISTORY_LIMIT);
+      : [rec, ...orders].slice(0, 100);
   });
 }
 

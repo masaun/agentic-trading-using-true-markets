@@ -18,13 +18,13 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 
 ## Trading policy
 
-Each user's rules from the **Policy** page apply to every command that trades.
+Each user's rules from the **Policy** page apply to every command that trades. They are read from the wallet registry on Base when one is deployed, otherwise from the server's user store.
 
 | Command | Policy behaviour | Code |
 | --- | --- | --- |
-| `trade` | Refuses an order that breaks a rule, and quotes or offers only allowed chains. A refusal ends trading for that run | [commands.ts](scripts/cli/commands.ts), [policy.ts](../../policy/policy.ts) |
-| `confirm` / **Sign** | Checks the latest policy and 24-hour usage again before signing | [commands.ts](scripts/cli/commands.ts) (`settleQuote`) |
-| `policy` | Shows the rules and usage. No command can change them | [policy.ts](../../policy/policy.ts) (`describePolicy`) |
+| `trade` | Refuses an order that breaks a rule or cannot be checked, and quotes or offers only allowed chains. A refusal ends trading for that run | [commands.ts](scripts/cli/commands.ts), [policy.ts](../../policy/policy.ts) |
+| `confirm` / **Sign** | Reads the policy and 24-hour usage again before signing | [commands.ts](scripts/cli/commands.ts) (`settleQuote`) |
+| `policy` | Shows the rules, where they are stored and the usage. No command can change them | [source.ts](../../policy/source.ts) (`describePolicy`) |
 
 Settings and details: [Trading policy](../../../../../README.md#trading-policy).
 
@@ -40,6 +40,6 @@ A chat order must name a chain or chain ID. Otherwise the Agent asks, and the us
 
 A test network named in the prompt ("on Base Sepolia") is refused and the Agent asks for a mainnet chain. It is never read as the mainnet of the same name.
 
-The app holds one waiting order per user for 5 minutes, in server memory. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first on-chain listing, with real funds once the quote is confirmed.
+The app holds one waiting order per user for 5 minutes, in server memory. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first listing the policy allows, with real funds once the quote is confirmed.
 
 The LLM never receives credentials or signer keys; signing happens only after the wallet owner clicks **Sign** on the quote (`confirm` / `POST /api/agent/confirm`); the LLM can only produce the quote.

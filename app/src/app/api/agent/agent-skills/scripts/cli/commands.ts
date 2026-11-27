@@ -1,11 +1,13 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import { chainLabel, chainOption, chainsInText, resolveChain } from "@/app/api/truemarkets/chains";
-import { underlying } from "@/app/api/truemarkets/catalog";
+import { listStocks, underlying } from "@/app/api/truemarkets/catalog";
 import {
-  ASSET_KINDS, assetKind, assetViolation, chainAllowed, describePolicy, estimateUsd, orderViolation, policyOf,
-  policyView, policyViolation, serverMaxOrderUsd, type AssetKind,
+  assetViolation, chainAllowed, needsUsage, orderViolation, policyViolation, serverMaxOrderUsd, usd as money, valueViolation,
+  type AssetClass,
 } from "@/app/api/policy/policy";
+import { describePolicy, loadPolicy, policyView, readableError } from "@/app/api/policy/source";
+import { loadUsage } from "@/app/api/policy/usage";
 import * as tm from "@/app/api/truemarkets/client";
 import { chainMatches, isTestNetwork, txLink } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
@@ -51,6 +53,7 @@ export interface Command {
 }
 
 export const SKILL_DIR = path.join(process.cwd(), "src/app/api/agent/agent-skills");
+const ETF_HINT = new Set(["SPY", "QQQ", "VOO", "IWM", "GLD", "VTI", "DIA", "ARKK"]);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const SYMBOL = /^[A-Za-z0-9.\-]{1,12}$/;
 const CHAIN = /^(?:\d{1,10}|[A-Za-z][A-Za-z0-9 _\-]{1,30})$/;
@@ -72,6 +75,57 @@ class PolicyBlock extends Error {
 const enforce = (reason: string | null) => {
   if (reason) throw new PolicyBlock(reason);
 };
+
+/** The policy in force and, if it has a 24-hour limit, the usage. An order that cannot be checked is refused. */
+async function loadRules(user: StoredUser) {
+  const read = async <T,>(what: string, run: () => Promise<T>) => {
+    try {
+      return await run();
+    } catch (e) {
+      throw new PolicyBlock(`${what} could not be read, so the order cannot be checked. ${readableError(e)}`);
+    }
+  };
+  const { policy } = await read("Your policy", () => loadPolicy(user));
+  const used = needsUsage(policy) ? await read("Your order history", () => loadUsage(user)) : undefined;
+  return { policy, used };
+}
+
+/** What the app trades: on-chain spot listings. */
+const tradableHere = (a: tm.Asset) => a.venue !== "cefi" && !!a.chain && a.chain !== "hypercore-perp";
+
+/** A decimal string, as the Gateway takes quantities. */
+const decimal = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 12 });
+
+interface Sized {
+  /** Quantity and unit sent to the Gateway: dollars for a buy, tokens for a sell. */
+  qty: string;
+  qty_unit: "quote" | "base";
+  /** Value counted against the dollar limits. */
+  usd: number;
+  /** What will be ordered, for the quote card. */
+  label: string;
+}
+
+/**
+ * The Gateway sizes an on-chain buy in dollars and a sell in tokens. An order given the other way round is converted
+ * with a Gateway quote, and the user sees both figures before signing.
+ */
+async function sizeOrder(assetId: string, side: "buy" | "sell", unit: "usd" | "shares", amount: number, noun: string): Promise<Sized> {
+  const qty_unit = side === "buy" ? ("quote" as const) : ("base" as const);
+  if (side === "buy" && unit === "usd") return { qty: decimal(amount), qty_unit, usd: amount, label: money(amount) };
+  const given = unit === "usd" ? ("quote" as const) : ("base" as const);
+  const quote = await tm.getQuote({ asset_id: assetId, qty: decimal(amount), qty_unit: given, side });
+  const notional = Number(quote.notional);
+  const tokens = Number(quote.qty);
+  if (!(notional >= 0.01) || !(tokens > 0)) throw new Error("The Gateway could not price this order. Try a larger amount.");
+  if (side === "buy") {
+    const spend = Math.round(notional * 100) / 100;
+    return { qty: spend.toFixed(2), qty_unit, usd: spend, label: `${money(spend)} (≈ ${amount} ${noun})` };
+  }
+  if (unit === "shares") return { qty: decimal(amount), qty_unit, usd: notional, label: `${amount} ${noun} (≈ ${money(notional)})` };
+  // Counted at the higher of the two, since the token quantity is rounded.
+  return { qty: quote.qty, qty_unit, usd: Math.max(amount, notional), label: `${quote.qty} ${noun} (≈ ${money(amount)})` };
+}
 
 /** Step reporting that remembers what is still running, so that a failure does not leave a spinner behind. */
 function stepper(emit: Ctx["emit"]) {
@@ -124,52 +178,53 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     const max = serverMaxOrderUsd();
     if (unit === "usd" && amount > max) throw new Error(`Amount $${amount} exceeds the per-order limit of $${max}`);
     if (!dry && ctx.tradesLeft.n <= 0) throw new Error("Only one trade may be executed per request");
-    const policy = policyOf(user);
-    const value = unit === "usd" ? amount : await estimateUsd(symbol, amount);
-    enforce(orderViolation(policy, { symbol, side, usd: value }, user.orders ?? []));
-    const estimate = unit === "shares" && value !== undefined ? ` (about $${value.toFixed(2)})` : "";
-    step("guard", "Checking order, risk limits and your policy", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}${estimate}`);
+    const { policy, used } = await loadRules(user);
+    enforce(orderViolation(policy, side, used));
+    // An order in shares is valued once its listing is known.
+    if (unit === "usd") enforce(valueViolation(policy, amount, used));
+    step("guard", "Checking order, risk limits and your policy", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`);
 
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "running");
     const assets = await tm.listAssets();
-    const catalog = assets.filter((a) => a.symbol.toUpperCase() === symbol);
+    // Exchange (CeFi) listings are left out: the Gateway can execute them at once, before the user signs.
+    const onChainAssets = assets.filter(tradableHere);
+    const catalog = onChainAssets.filter((a) => a.symbol.toUpperCase() === symbol);
     if (!catalog.length) {
       // Issuers list a share under their own symbol (AAPL as AAPLC, AAPLX). These are different tokens, so the user picks.
-      const variants = [...new Set(assets.filter((a) => underlying(a.symbol.toUpperCase(), a.issuer) === symbol)
-        .map((a) => `${a.symbol} (${a.chain || "exchange"})`))];
-      if (!variants.length) throw new Error(`${symbol} is not tradable on the Gateway. Search with: assets <QUERY>`);
+      const variants = [...new Set(onChainAssets.filter((a) => underlying(a.symbol.toUpperCase(), a.issuer) === symbol)
+        .map((a) => `${a.symbol} (${a.chain})`))];
+      if (!variants.length) {
+        const exchangeOnly = assets.some((a) => a.symbol.toUpperCase() === symbol);
+        throw new Error(exchangeOnly ? `${symbol} has no on-chain spot listing, and this app trades nothing else` : `${symbol} is not tradable on the Gateway. Search with: assets <QUERY>`);
+      }
       const text = `${symbol} is not listed under that symbol. It is listed as: ${variants.join(", ")}. Send the order again with the one you want. Nothing has been ordered.`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed as: ${variants.join(", ")}`);
       return ctx.viaAgent ? { ok: true, data: { awaitingUser: true, symbol, variants }, text } : fail(text);
     }
     const under = underlying(symbol, catalog[0].issuer);
-    // The asset type only has to be known if the policy restricts it.
-    const kind = await assetKind(symbol, under).catch((e): AssetKind => {
-      if (policy.assetKinds.length < ASSET_KINDS.length) throw e;
-      return "stock";
-    });
-    enforce(assetViolation(policy, { symbol, underlying: under, kind }));
+    // A listing without an asset class is crypto (the Gateway's rule).
+    const catalogClass: AssetClass = catalog[0].asset_class === "stock" ? "stock" : "crypto";
+    enforce(assetViolation(policy, { symbol, underlying: under, catalogClass }));
     // From here on, only listings on chains the policy allows can be quoted or offered.
     const listings = catalog.filter((a) => chainAllowed(policy, a.chain));
     if (!listings.length) {
-      throw new PolicyBlock(`${symbol} is only listed on ${catalog.map((a) => a.chain || "exchange").join(", ")}, which you do not allow.`);
+      throw new PolicyBlock(`${symbol} is only listed on ${catalog.map((a) => a.chain).join(", ")}, which you do not allow.`);
     }
-    // Exchange (CeFi) listings carry no chain.
-    const chainsOf = (list: tm.Asset[]) => [...new Set(list.map((a) => a.chain).filter(Boolean))];
+    const chainsOf = (list: tm.Asset[]) => [...new Set(list.map((a) => a.chain))];
     const listedChains = chainsOf(listings);
     // Read the prompt again: the catalog may use chain names the app does not know in advance.
     if (ctx.viaAgent) chain = userChain(chainsOf(catalog));
     // A test network is never swapped for its mainnet: the order would spend real funds the user did not mean to.
     const testNetwork = (chain ? [chain] : chainsInText(ctx.viaAgent ? ctx.prompt ?? "" : "", chainsOf(catalog))).find(isTestNetwork);
     const refusal = testNetwork ? `${chainLabel(testNetwork)} is a test network. This app trades on mainnet only, with real funds. ` : "";
-    if (testNetwork && (!ctx.viaAgent || !listedChains.length)) throw new Error(refusal.trim());
-    // Requested chain -> exact listing on that chain. No chain -> ask in the chat; elsewhere, the first on-chain listing.
-    const onChain = (a: tm.Asset) => !!a.chain && chainMatches(a.chain, chain!);
-    const asset = chain ? listings.find(onChain) : (listings.find((a) => a.chain) ?? listings[0]);
+    if (testNetwork && !ctx.viaAgent) throw new Error(refusal.trim());
+    // Requested chain -> exact listing on that chain. No chain -> ask in the chat; elsewhere, the first listing.
+    const onChain = (a: tm.Asset) => chainMatches(a.chain, chain!);
+    const asset = chain ? listings.find(onChain) : listings[0];
     // The ticker is listed on the requested chain, but the policy excludes that chain.
     const barred = !!chain && !asset && catalog.some(onChain);
 
-    if (ctx.viaAgent && listedChains.length && (testNetwork || (!dry && (!chain || !asset)))) {
+    if (ctx.viaAgent && (testNetwork || (!dry && (!chain || !asset)))) {
       const what = `${side} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed on: ${listedChains.join(", ")}`);
       step("chain", "Asking you which chain to use", "done", testNetwork ? `${chainLabel(testNetwork)} is a test network` : barred ? `Your policy does not allow ${chainLabel(chain!)}` : chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
@@ -182,35 +237,50 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
         text: `${missing}Which chain should I use to ${what}? Pick one below, or reply with a chain name or chain ID. Nothing has been ordered yet.`,
       };
     }
-    if (barred) throw new PolicyBlock(`${chainLabel(chain!)} is not allowed. Allowed chains for ${symbol}: ${listings.map((a) => a.chain || "exchange").join(", ")}.`);
+    if (barred) throw new PolicyBlock(`${chainLabel(chain!)} is not allowed. Allowed chains for ${symbol}: ${listings.map((a) => a.chain).join(", ")}.`);
     if (!asset) {
       throw new Error(`${symbol} is not available on "${chain}". Available chains for ${symbol}: ${listings.map((a) => a.chain).join(", ")}`);
     }
-    const others = listings.filter((a) => a !== asset).map((a) => a.chain || a.venue);
-    const where = asset.chain || "exchange";
+    const others = listings.filter((a) => a !== asset).map((a) => a.chain);
+    const where = asset.chain;
     step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `${asset.symbol} · ${where} · ${asset.venue}${!chain && others.length ? ` (also on: ${others.join(", ")})` : ""}`);
 
+    step("size", "Sizing the order and checking its value", "running");
+    const sized = await sizeOrder(asset.id, side, unit, amount, catalogClass === "stock" ? "shares" : symbol);
+    enforce(valueViolation(policy, sized.usd, used));
+    step("size", "Sizing the order and checking its value", "done", sized.label);
+
     if (dry) {
-      return { ok: true, text: `Dry run OK: ${side} ${amount} ${unit} of ${symbol} is tradable on ${where} (${asset.venue}). Nothing was ordered.`, data: { dryRun: true, asset } };
+      return { ok: true, text: `Dry run OK: ${side} ${sized.label} of ${symbol} is tradable on ${where} (${asset.venue}). Nothing was ordered.`, data: { dryRun: true, asset } };
     }
     ctx.tradesLeft.n--;
 
     // Step 3 - Quote: ask the Gateway for a quote, then stop. The user decides in the chat UI.
     step("order", "Requesting a quote from the Gateway", "running");
-    const placed = await tm.placeOrder(user, { asset_id: asset.id, qty: amount, qty_unit: unit === "usd" ? "quote" : "base", side });
+    const placed = await tm.placeOrder(user, { asset_id: asset.id, chain: asset.chain, qty: sized.qty, qty_unit: sized.qty_unit, side });
+    // Not expected with the venue pinned. If the Gateway submitted the order anyway, it is recorded and said plainly.
+    if (placed.order_id && (placed.venue === "cefi" || (placed.status && placed.status !== "initialized"))) {
+      await saveOrder(user.userId, {
+        orderId: placed.order_id, at: new Date().toISOString(), prompt: ctx.prompt ?? `cli: trade ${side} ${symbol}`, symbol, side,
+        amount: sized.label, usd: sized.usd, chain: asset.chain, venue: placed.venue ?? asset.venue, status: placed.status ?? "unknown", txs: [],
+      });
+      throw new Error(`The Gateway submitted order ${placed.order_id} without asking for your signature. Check Order History before ordering again`);
+    }
     // An on-chain order with nothing to sign can never execute ("signature required"), so it is not offered as a quote.
-    if (!placed.order_id || (asset.venue !== "cefi" && !placed.payloads?.length)) {
+    if (!placed.order_id || !placed.payloads?.length) {
       const issues = placed.quote?.issues;
       const why = issues && JSON.stringify(issues) !== "[]" ? JSON.stringify(issues) : "the Gateway gave no reason. Check the amount and your balance";
       throw new Error(`No quote created: ${why}`);
     }
     step("order", "Requesting a quote from the Gateway", "done", `Quote for order ${placed.order_id}`);
 
+    // The Gateway has no ETF class; the label comes from the catalog's names.
+    const etf = ETF_HINT.has(under) || !!(await listStocks().catch(() => [])).find((x) => x.symbol === symbol)?.etf;
     const pending = savePending({
-      userId: user.userId, orderId: placed.order_id, payloads: placed.payloads ?? [], symbol, side,
-      amount: unit === "usd" ? `$${amount.toFixed(2)}` : `${amount} shares`,
-      usd: value, underlying: under, kind,
-      assetClass: kind === "etf" ? "ETF" : "Stock", chain: asset.chain, venue: asset.venue,
+      userId: user.userId, orderId: placed.order_id, payloads: placed.payloads, symbol, side,
+      amount: sized.label,
+      usd: sized.usd, underlying: under, catalogClass,
+      assetClass: catalogClass === "crypto" ? "Crypto" : etf ? "ETF" : "Stock", chain: asset.chain, venue: asset.venue,
       prompt: ctx.prompt ?? `cli: trade ${side} ${symbol}`,
     });
     const quote: TradeQuote = {
@@ -249,7 +319,8 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
       step("policy", "Checking your trading policy", "running");
       // Read again: the policy or the history may have changed since the quote.
       const current = (await getUserByWallet(user.externalWallet)) ?? user;
-      enforce(policyViolation(policyOf(current), q, current.orders ?? []));
+      const { policy, used } = await loadRules(current);
+      enforce(policyViolation(policy, q, used));
       step("policy", "Checking your trading policy", "done");
 
       step("sign", "Signing the wallet transaction with your signer key", "running");
@@ -338,13 +409,16 @@ const balances: Command["run"] = async (_p, { user }) => {
   return { ok: true, data: b, text: rows.length ? rows.map((r) => `${r.symbol ?? r.asset ?? "?"} ${r.available ?? r.balance ?? ""} (${r.chain ?? "?"})`).join("; ") : "No balances." };
 };
 
-const policy: Command["run"] = async (_p, { user }) => ({ ok: true, data: policyView(user), text: describePolicy(user) });
+const policy: Command["run"] = async (_p, { user }) => {
+  const view = await policyView(user);
+  return { ok: true, data: view, text: describePolicy(view) };
+};
 
 const assets: Command["run"] = async (p) => {
   const chainQ = typeof p.flags.chain === "string" ? p.flags.chain : undefined;
   const q = typeof p.flags.search === "string" ? p.flags.search.toUpperCase() : p.positionals[0]?.toUpperCase();
   const limit = numFlag(p, "limit") ?? 25;
-  const all = (await tm.listAssets()).filter((a) => !chainQ || chainMatches(a.chain, chainQ));
+  const all = (await tm.listAssets()).filter((a) => tradableHere(a) && (!chainQ || chainMatches(a.chain, chainQ)));
   const hit = (q ? all.filter((a) => a.symbol.toUpperCase().includes(q)) : all).slice(0, limit);
   return { ok: true, data: hit, text: hit.length ? hit.map((a) => `${a.symbol} (${a.chain}, ${a.venue})`).join("; ") : `No assets match "${q}".` };
 };
@@ -401,7 +475,7 @@ const skill: Command["run"] = async (p) => {
 export const COMMANDS: Command[] = [
   {
     name: "trade", mutating: true, bool: ["dry-run"],
-    summary: "Read, check and QUOTE a market order for a stock/ETF. With no chain, the chat asks the user (other callers: first on-chain listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
+    summary: "Read, check and QUOTE an on-chain market order for a stock/ETF. A buy is sized in dollars and a sell in shares (the other is converted). With no chain, the chat asks the user (other callers: first listing). Does not execute: the wallet owner signs the quote (chat Sign button, or `confirm`).",
     usage: "trade <buy|sell> SYMBOL (--usd N | --shares N) [--chain NAME|ID] [--dry-run]",
     examples: ["trade buy SPY --usd 50", "trade buy AAPLC --usd 50 --chain base", "trade buy AAPLC --usd 50 --chain 8453", "trade sell TSLA --shares 2 --chain robinhood", "trade buy NVDA --usd 25 --dry-run"],
     run: trade,

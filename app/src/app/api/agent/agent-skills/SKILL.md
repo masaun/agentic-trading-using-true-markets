@@ -27,7 +27,7 @@ Run `help` for the live list (it is generated from the CLI source, so it is alwa
 
 | Command | Purpose |
 | --- | --- |
-| `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--chain NAME\|ID] [--dry-run]` | Reads, checks and **quotes** a market order on the chain the user chose, or asks the user which chain. It does **not** execute: the user must click **Sign** in the chat |
+| `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--chain NAME\|ID] [--dry-run]` | Reads, checks and **quotes** an on-chain market order on the chain the user chose, or asks the user which chain. It does **not** execute: the user must click **Sign** in the chat |
 | `balances` | Wallet balances |
 | `policy` | The user's trading policy and the last 24 hours' use (read-only) |
 | `account` | User ID and Solana/EVM wallet addresses |
@@ -49,9 +49,15 @@ Flags: `--usd` dollar amount of the quote currency, `--shares` number of shares,
 
 After `trade` returns "Quote ready", reply briefly: tell the user to review the quote and click Sign or Cancel. Never say the order was placed or executed, and never run `trade` again for the same request.
 
+## Order sizing and venue
+
+- Orders are on-chain spot market orders. There is no exchange (CeFi), limit or perpetual trading here.
+- True Markets sizes a buy in dollars and a sell in shares. Pass what the user said (`--usd` or `--shares`); the CLI converts the other two forms with a True Markets quote.
+- A converted quote shows both figures, such as `$360.00 (≈ 2 shares)`. Tell the user the ≈ figure is approximate.
+
 ## Trading policy
 
-The user sets rules for their orders on the **Policy** page: pause, buy or sell, asset types, allowed and blocked tickers, chains, and USD and order-count limits. The CLI enforces them; you do not have to check them first.
+The user sets rules for their orders on the **Policy** page: pause, buy or sell, asset classes (stock, crypto), allowed and blocked tickers, chains, and USD and order-count limits. The policy is read from the wallet registry on Base when one is deployed. The CLI enforces it; you do not have to check it first.
 
 - A reply with `Blocked by your trading policy: …` is final for this request: report the reason and stop. Never retry with a smaller amount, shares instead of dollars, another ticker, side or chain. No further trade runs in the same request.
 - Run `policy` when the user asks about their rules or limits.

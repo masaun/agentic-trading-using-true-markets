@@ -42,7 +42,7 @@ export function registryConfig() {
   return { address: getAddress(address), key: key as Hex };
 }
 
-const baseClient = () => createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined) });
+export const baseClient = () => createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined) });
 
 /** The last address seen with code. Only a positive answer is kept, so a later deployment needs no restart. */
 let deployedAt: Address | undefined;
@@ -59,7 +59,7 @@ export async function registryDeployed(address: Address) {
 }
 
 /** The True Markets wallets of an account, as the contract stores them. */
-function tradingWallets(user: StoredUser) {
+export function tradingWallets(user: StoredUser) {
   const evm = user.wallets.find((w) => w.chain_family === "evm")?.address;
   if (!evm || !isAddress(evm, { strict: false })) throw new RegistryError("This account has no True Markets EVM wallet.");
   const solana = user.wallets.find((w) => w.chain_family === "solana")?.address;
