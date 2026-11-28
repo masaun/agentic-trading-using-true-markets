@@ -25,7 +25,7 @@ export interface Registry {
   address: Address;
 }
 
-/** The registry that holds policies, or why there is none (then the server's user store holds them). */
+/** The registry that holds policies, or why there is none (then the server's database holds them). */
 export type RegistryState = { registry: Registry } | { registry?: undefined; note?: string };
 
 let checkedRpc: string | undefined;

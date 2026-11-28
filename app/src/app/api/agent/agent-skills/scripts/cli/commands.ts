@@ -228,7 +228,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       const what = `${side} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed on: ${listedChains.join(", ")}`);
       step("chain", "Asking you which chain to use", "done", testNetwork ? `${chainLabel(testNetwork)} is a test network` : barred ? `Your policy does not allow ${chainLabel(chain!)}` : chain ? `${symbol} is not listed on ${chainLabel(chain)}` : "No single chain named in your request");
-      saveDraft(user.userId, { side, symbol, amount, unit, prompt: ctx.prompt ?? "", chains: listedChains });
+      await saveDraft(user.userId, { side, symbol, amount, unit, prompt: ctx.prompt ?? "", chains: listedChains });
       emit({ type: "chains", options: listedChains.map(chainOption) });
       const missing = refusal || (barred ? `Your trading policy does not allow ${chainLabel(chain!)}. ` : chain ? `${symbol} is not available on ${chainLabel(chain)}. ` : "");
       return {
@@ -260,7 +260,8 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     const placed = await tm.placeOrder(user, { asset_id: asset.id, chain: asset.chain, qty: sized.qty, qty_unit: sized.qty_unit, side });
     // Not expected with the venue pinned. If the Gateway submitted the order anyway, it is recorded and said plainly.
     if (placed.order_id && (placed.venue === "cefi" || (placed.status && placed.status !== "initialized"))) {
-      await saveOrder(user.userId, {
+      // A failed write must not hide the message below.
+      await keep(user.userId, {
         orderId: placed.order_id, at: new Date().toISOString(), prompt: ctx.prompt ?? `cli: trade ${side} ${symbol}`, symbol, side,
         amount: sized.label, usd: sized.usd, chain: asset.chain, venue: placed.venue ?? asset.venue, status: placed.status ?? "unknown", txs: [],
       });
@@ -276,7 +277,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
 
     // The Gateway has no ETF class; the label comes from the catalog's names.
     const etf = ETF_HINT.has(under) || !!(await listStocks().catch(() => [])).find((x) => x.symbol === symbol)?.etf;
-    const pending = savePending({
+    const pending = await savePending({
       userId: user.userId, orderId: placed.order_id, payloads: placed.payloads, symbol, side,
       amount: sized.label,
       usd: sized.usd, underlying: under, catalogClass,
@@ -302,10 +303,19 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
 }
 
 // ---------------------------------------------------------------- settle (steps 4-5)
+/** Updates the history of an order that is already submitted: a failed write must not be reported as a failed order. */
+const keep = (userId: string, rec: OrderRecord) =>
+  saveOrder(userId, rec).catch((e) => console.error(`Order ${rec.orderId} not updated in the history:`, e.message));
+
 /** Step 4 (Sign) decision + Step 5 (Settle). Called by the chat UI's Sign / Cancel buttons and by `confirm`; never by the LLM. */
 export async function settleQuote(user: StoredUser, quoteId: string, decision: "sign" | "cancel", emit: (e: AgentEvent) => void): Promise<CmdResult> {
   const { step, failAll } = stepper(emit);
-  const q = takePending(quoteId, user.userId);
+  let q: Awaited<ReturnType<typeof takePending>>;
+  try {
+    q = await takePending(quoteId, user.userId);
+  } catch (e: any) {
+    return fail(`Order not completed: ${e.message}`);
+  }
   if (!q) return fail("No pending quote with that id (already signed, cancelled, or not yours).");
   if (q === "expired") return fail("The quote expired. Please place the order again.");
   if (decision === "cancel") {
@@ -315,7 +325,7 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
   try {
     // One at a time per user, from the policy check until the order is recorded: otherwise two quotes signed
     // together would each fit a 24-hour limit that they exceed together.
-    let { rec, order } = await withLock(`sign:${user.userId}`, async () => {
+    let { rec, order } = await withLock(`sign:${user.userId}`, async (lock) => {
       step("policy", "Checking your trading policy", "running");
       // Read again: the policy or the history may have changed since the quote.
       const current = (await getUserByWallet(user.externalWallet)) ?? user;
@@ -332,6 +342,10 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
         orderId: q.orderId, at: new Date().toISOString(), prompt: q.prompt, symbol: q.symbol, side: q.side, amount: q.amount,
         usd: q.usd, chain: q.chain, venue: q.venue, status: "pending", txs: [],
       };
+      // Recorded before it is submitted: if this write fails nothing is executed, and an order that does go out is in
+      // the history, and counted by the 24-hour limits, whatever happens next.
+      await lock.assertHeld();
+      await saveOrder(user.userId, rec);
       let order: tm.GatewayOrder;
       try {
         order = { status: (await tm.executeOrder(user, q.orderId, signatures)).status };
@@ -339,15 +353,14 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
         // The request can fail after the order was submitted, so ask what happened before reporting.
         const now = await tm.getOrder(user, q.orderId).catch(() => undefined);
         if (!now || now.status === "initialized") {
-          await saveOrder(user.userId, applyOrder(rec, now ?? { status: "unknown" }));
+          await keep(user.userId, applyOrder(rec, now ?? { status: "unknown" }));
           throw new Error(`${e.message}. The outcome is unknown: check Order History before ordering again (order ${q.orderId})`);
         }
         order = now;
       }
       step("exec", "Submitting the order for execution", "done", `Status: ${order.status}`);
-      // Recorded as soon as it is submitted, so it is in the history whatever happens next.
       rec = applyOrder(rec, order);
-      await saveOrder(user.userId, rec);
+      await keep(user.userId, rec);
       return { rec, order };
     });
 
@@ -367,7 +380,7 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
       const row = (rows?.data ?? []).find((r: any) => r.id === q.orderId);
       if (row?.tx_hash) rec = applyOrder(rec, { ...order, tx_hash: row.tx_hash, explorer_url: row.explorer_url });
     }
-    await saveOrder(user.userId, rec);
+    await keep(user.userId, rec);
     const noTx = q.venue === "cefi" ? "Exchange order: there is no on-chain transaction" : "The Gateway has not published a hash yet";
     step("tx", "Fetching transaction hash", rec.txs.length || q.venue === "cefi" ? "done" : "error", rec.txs.length ? undefined : noTx);
 

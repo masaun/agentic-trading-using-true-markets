@@ -7,7 +7,7 @@ import { loadUsage } from "./usage";
 
 export interface LoadedPolicy {
   policy: TradingPolicy;
-  /** "base": the record in the registry. "server": the user store. "default": nothing was saved. */
+  /** "base": the record in the registry. "server": the database. "default": nothing was saved. */
   source: "base" | "server" | "default";
   /** When the Base record was last written. */
   updatedAt?: string;

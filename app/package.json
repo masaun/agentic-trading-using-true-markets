@@ -7,12 +7,15 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
+    "db:setup": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env --env-file-if-exists=.env.local db/setup.mjs",
+    "db:migrate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file-if-exists=.env --env-file-if-exists=.env.local db/migrate.mjs",
     "cli": "node src/app/api/agent/agent-skills/scripts/cli/tmcli.mjs"
   },
   "dependencies": {
     "@scure/base": "~1.2.6",
     "lightweight-charts": "4.2.3",
     "next": "15.5.9",
+    "postgres": "^3.4.9",
     "react": "19.1.0",
     "react-dom": "19.1.0",
     "viem": "^2.58.6"

@@ -12,8 +12,12 @@ const account = (wallet: string | null, user: StoredUser | undefined) =>
   NextResponse.json({ wallet, user: user ? publicUser(user) : null, configured: missingCredentials().length === 0 });
 
 export async function GET() {
-  const s = await currentSession();
-  return account(s?.address ?? null, await currentUser());
+  try {
+    const s = await currentSession();
+    return account(s?.address ?? null, await currentUser());
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: 503 });
+  }
 }
 
 /** Creates the True Markets account of the signed-in wallet, or returns the existing one. */

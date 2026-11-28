@@ -52,7 +52,7 @@ export const DEFAULT_POLICY: TradingPolicy = {
 };
 
 /**
- * The policy kept in the server's user store: the one in force while none is recorded on Base. Policies saved before
+ * The policy kept in the server's database: the one in force while none is recorded on Base. Policies saved before
  * asset types followed the Gateway are read strictly, never more loosely than they were written.
  */
 export function storedPolicy(user: StoredUser): TradingPolicy {

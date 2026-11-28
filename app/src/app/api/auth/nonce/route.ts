@@ -14,7 +14,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "A wallet address and chain id are required" }, { status: 400 });
   }
   try {
-    return NextResponse.json(createChallenge(appOrigin(req), getAddress(address.toLowerCase()), chainId));
+    return NextResponse.json(await createChallenge(appOrigin(req), getAddress(address.toLowerCase()), chainId));
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
