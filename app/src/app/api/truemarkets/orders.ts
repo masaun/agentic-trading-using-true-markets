@@ -29,7 +29,7 @@ export async function syncOrders(user: StoredUser): Promise<OrderRecord[]> {
     if (!order) return;
     const next = applyOrder(o, order);
     if (next.status === o.status && next.txs[0]?.hash === o.txs[0]?.hash) return;
-    await saveOrder(user.userId, next);
+    await saveOrder(user.userId, next).catch(() => {});
     updated.set(o.orderId, next);
   }));
   return orders.map((o) => updated.get(o.orderId) ?? o);

@@ -1,6 +1,6 @@
 import type { Address } from "viem";
 import { loadP256Key, signOrgToken, generateSigner, stamp } from "./signing";
-import { getPendingSigner, getUserByWallet, saveUser, setPendingSigner, withLock, type StoredUser, type Wallet } from "./store";
+import { clearPendingSigner, getPendingSigner, getUserByWallet, reservePendingSigner, saveUser, withLock, type StoredUser, type Wallet } from "./store";
 import { gatewayUrl, missingCredentials } from "./config";
 import { isTestNetwork } from "./explorer";
 
@@ -144,7 +144,7 @@ export function openWalletUser(address: Address): Promise<StoredUser> {
     if (existing) return existing;
     const user = await createGatewayUser(address);
     await saveUser(user);
-    await setPendingSigner(user.externalRefId, null);
+    await clearPendingSigner(user.externalRefId);
     return user;
   });
 }
@@ -159,8 +159,7 @@ async function createGatewayUser(address: Address): Promise<StoredUser> {
     if (found.data?.length) {
       throw new TMError(`True Markets already has an account for this wallet (user ${found.data[0].user_id}), but its signer key is not on this server`, 409);
     }
-    signer = generateSigner();
-    await setPendingSigner(externalRefId, signer);
+    signer = await reservePendingSigner(externalRefId, generateSigner());
   }
   for (let attempt = 1; ; attempt++) {
     try {

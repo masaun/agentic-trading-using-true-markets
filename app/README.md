@@ -18,12 +18,13 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Policy page / Connect Wallet"]
   end
   subgraph S["Next.js server"]
+    S1["Wallet sign-in<br/>api/auth, session.ts<br/>trusted origin, signed challenge and session cookies"]
     R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /policy, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply<br/>swap request: symbol lookup and reply, no trade"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, policy, assets, price, orders, order"]
     P["Trading policy<br/>api/policy<br/>rules, Base record, 24-hour usage"]
     T["True Markets client<br/>config.ts, signing.ts, client.ts, orders.ts, chains.ts, explorer.ts"]
-    U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes<br/>policies only without a registry")]
+    U["Storage<br/>store.ts, db.ts, secrets.ts<br/>encrypts signer keys and held payloads"]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
   G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>quotes, orders, execution, tx_hash"]
@@ -38,7 +39,9 @@ flowchart LR
   K -- "check at quote and Sign" --> P
   P --- U
   P -- "24-hour usage: order list" --> T
+  R -- "/auth: nonce, verify" --> S1
   R --- U
+  U -- "SQL over TLS" --> DB[("Supabase PostgreSQL<br/>accounts, orders, policy copy<br/>pending signer keys and items, locks")]
   R -- /prices --> M
   R -- /tickers --> T
   R -- /quotes --> M
@@ -54,11 +57,13 @@ flowchart LR
 | Layer | Role |
 | --- | --- |
 | Browser (Next.js UI) | Menu, price chart, chat with live steps and result table, Policy page, Connect Wallet |
-| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm`, `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/portfolio`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
+| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm`, `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/portfolio`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`). Keeps no files: its state is in the database |
+| Wallet sign-in | Issues the message to sign for a trusted origin, verifies it and keeps the session in signed cookies. See [Sign-in](#sign-in) |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. A [swap request](#swaps) gets a reply and no trade |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
-| Trading policy | Per-user rules for orders, recorded on Base (or in the user store without a registry) and enforced at quote and at Sign. See [Trading policy](#trading-policy) |
+| Trading policy | Per-user rules for orders, recorded on Base (or in the database without a registry) and enforced at quote and at Sign. See [Trading policy](#trading-policy) |
 | True Markets client | ES256 org token, `TM-On-Behalf-Of` on user calls (quotes included), P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
+| Storage | Supabase PostgreSQL for accounts, encrypted signer keys, orders, pending items and locks. See [Storage](#storage) |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, quotes, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
@@ -74,7 +79,7 @@ True Markets provides everything on the trading side of the app: user accounts a
 | --- | --- | --- |
 | Organization API key (`TM_API_KEY_ID`, `TM_API_PRIVATE_KEY`; [format](#api-key-setup)) | Server environment | Signs `{key_id}.{timestamp}` with ES256 to obtain an org token. The token is cached for 55 minutes and sent as `Authorization: Bearer` |
 | `TM-On-Behalf-Of` header | Set per request | Carries the Gateway user id, so quotes, orders, balances and portfolio apply to that chat user's wallets |
-| User signer key (P-256, one per user) | Server user store (`.data/users.json`) | The public key is registered when the account is created. After the user clicks **Sign**, the private key stamps each payload returned with the quote ([signing.ts](src/app/api/truemarkets/signing.ts)) |
+| User signer key (P-256, one per user) | Database, encrypted ([Storage](#storage)) | The public key is registered when the account is created. After the user clicks **Sign**, the private key stamps each payload returned with the quote ([signing.ts](src/app/api/truemarkets/signing.ts)) |
 
 ### Which calls name the user
 
@@ -220,7 +225,7 @@ The swap rules are instructions to the LLM in [SKILL.md](src/app/api/agent/agent
 ### Transaction hashes and order status
 
 - **Real hashes only.** The app shows the Gateway's `tx_hash` and nothing else. The link is its `explorer_url`, or else the chain's mainnet explorer ([explorer.ts](src/app/api/truemarkets/explorer.ts)).
-- **Recorded at submission.** The order is saved to the history as soon as it is executed, before settlement, so a later failure to read it cannot lose it.
+- **Recorded before submission.** The order is saved as `pending` before it is executed: if that write fails, nothing is executed. Later failures to read or update it cannot lose it.
 - **Unclear outcomes.** If the execute call fails and the Gateway cannot confirm what happened, the order is kept and the chat says to check **History** before ordering again.
 - **Still settling.** An order that is not final after about 40 seconds is reported as pending. The History page refreshes it for up to 7 days ([orders.ts](src/app/api/truemarkets/orders.ts)).
 - **CeFi.** The app places no exchange orders. One already in the history has no on-chain transaction.
@@ -239,7 +244,7 @@ The swap rules are instructions to the LLM in [SKILL.md](src/app/api/agent/agent
 | Confidential LLM | The agent calls NEAR AI Cloud (OpenAI-compatible, TEE-backed) to turn the prompt into a validated JSON intent |
 | Chain question | When no chain is chosen, the chat shows a button (name and chain ID) for each chain that lists the ticker. Only the latest question is clickable |
 | Live status | Each stage (read → check → quote → sign → settle: execute, on-chain settlement, tx hash) is streamed under the user's message |
-| Quote | Before any funds move, the chat shows a quote card (action, asset, amount, chain/venue, expiry) with **Sign** and **Cancel** buttons. Quotes are held server-side, single-use, bound to the user and expire after 2 minutes. The LLM cannot sign: `confirm` is refused for the agent |
+| Quote | Before any funds move, the chat shows a quote card (action, asset, amount, chain/venue, expiry) with **Sign** and **Cancel** buttons. Quotes are held in the database, encrypted, single-use, bound to the user and expire after 2 minutes. The LLM cannot sign: `confirm` is refused for the agent |
 | Trading policy | Each user sets pause, sides, asset classes, tickers, chains and limits for the Agent's orders, saved on Base through their own wallet. See [Trading policy](#trading-policy) |
 | Result | A table with order id, asset, amount, status and the **transaction hash**, linked to its block explorer |
 | History | Orders with network, status and transaction hash link. See [History page](#history-page) |
@@ -267,7 +272,7 @@ flowchart TD
 - **Exact symbols.** A share listed only under issuer symbols (`AAPL`: `AAPLC`, `AAPLX`, `AAPLON`) is not substituted: the Agent names the symbols and the user sends a new order.
 - **Cautious matching.** In an order, a one-word name needs a marker (`on Base`, `Base network`, `chain: base`, `, base`), so `Buy $50 of Robinhood` is not read as the Robinhood chain. When unsure, the Agent asks.
 - **One listing.** The Agent still asks, even if only one chain lists the ticker.
-- **Held order.** One per user, kept in server memory ([pending.ts](src/app/api/agent/pending.ts)), so a restart drops it. The order limits, ticker and policy are checked before the question.
+- **Held order.** One per user, kept in the database for 5 minutes ([pending.ts](src/app/api/agent/pending.ts)), so any server instance can take the answer. The order limits, ticker and policy are checked before the question.
 - **Chat only.** The terminal CLI and `POST /api/agent/agent-skills` do not ask: without `--chain` they use the first listing the policy allows.
 
 ## Trading policy
@@ -300,16 +305,16 @@ sequenceDiagram
 | Registry deployed, record exists | The Base record | `POST /api/policy` prepares the call; the connected wallet sends it |
 | Registry deployed, no record yet | The server's saved policy if any, else the defaults. The page says **Not on Base yet** | Same; needs the wallet link |
 | Registry deployed, wallet unlinked later | The Base record stays in force | Link again first |
-| `WALLET_REGISTRY_ADDRESS` empty, or no contract there | The server's saved policy, else the defaults | `PUT /api/policy` stores it in `.data/users.json` |
+| `WALLET_REGISTRY_ADDRESS` empty, or no contract there | The server's saved policy, else the defaults | `PUT /api/policy` stores it in the database |
 | Base unreadable, wrong network or invalid address | None: orders are refused and the page shows the error | Not possible |
 
-The server reads the record from the contract for every `trade`, every **Sign** and every page load. It keeps no copy of it, so editing the server's files cannot loosen a policy that is on Base.
+The server reads the record from the contract for every `trade`, every **Sign** and every page load. It keeps no copy of it, so editing the server's database cannot loosen a policy that is on Base.
 
 ### Enforcement
 
 ```mermaid
 flowchart TD
-  S[("Registry on Base<br/>(or user store)")] -.-> A
+  S[("Registry on Base<br/>(or the database)")] -.-> A
   H["Gateway order list<br/>+ this app's records"] -.-> A
   O["Order from chat, tmcli or HTTP"] --> A{"Check: on, side,<br/>order count, dollar limits"}
   A -- pass --> B{"Listing: ticker,<br/>asset class, chain"}
@@ -347,7 +352,7 @@ flowchart TD
 | Agent access | Read-only: the `policy` command. No command writes a policy | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
 | Refusal | The chat shows the reason. No further trade runs in the same request, so the LLM cannot retry with other terms | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
 | Changed after a quote | **Sign** applies the new policy. A refused quote is discarded and nothing is executed | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) (`settleQuote`) |
-| Quotes signed together | One signature at a time per user, from the check until the order is recorded, so they cannot jointly pass a 24-hour limit | [store.ts](src/app/api/truemarkets/store.ts) (`withLock`) |
+| Quotes signed together | One signature at a time per user across all server instances, from the check until the order is recorded, so they cannot jointly pass a 24-hour limit | [store.ts](src/app/api/truemarkets/store.ts) (`withLock`) |
 
 ### How the 24-hour limits are counted
 
@@ -382,11 +387,47 @@ Checked on 2026-11-27 against a stand-in Gateway that enforces the published req
 | Step | What happens | Code |
 | --- | --- | --- |
 | Discover | Wallets announce themselves through [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963); the user picks one | [eip6963.ts](src/components/wallet/eip6963.ts), [ConnectModal.tsx](src/components/wallet/ConnectModal.tsx) |
-| Challenge | `POST /api/auth/nonce` returns a single-use [EIP-4361](https://eips.ethereum.org/EIPS/eip-4361) message bound to the app's origin, valid for 5 minutes | [challenges.ts](src/app/api/auth/challenges.ts) |
-| Sign | The wallet signs it (`personal_sign`); `POST /api/auth/verify` checks the signature and sets an HMAC-signed, HttpOnly session cookie (7 days) | [session.ts](src/app/session.ts) |
-| Create | `POST /api/account` creates the True Markets wallet. The Gateway has no field for an external address, so it is stored in `external_ref_id` (`evm_<address>`) and in the user store | [client.ts](src/app/api/truemarkets/client.ts) |
+| Challenge | `POST /api/auth/nonce` returns an [EIP-4361](https://eips.ethereum.org/EIPS/eip-4361) message bound to the [app's origin](#which-origin-the-message-names), valid for 5 minutes, and sets it as a signed, HttpOnly cookie | [challenges.ts](src/app/api/auth/challenges.ts) |
+| Sign | The wallet signs it (`personal_sign`); `POST /api/auth/verify` checks the signature against the message in the cookie, clears that cookie and sets an HMAC-signed, HttpOnly session cookie (7 days) | [session.ts](src/app/session.ts) |
+| Create | `POST /api/account` creates the True Markets wallet. The Gateway has no field for an external address, so it is stored in `external_ref_id` (`evm_<address>`) and in the database | [client.ts](src/app/api/truemarkets/client.ts) |
 
-Switching accounts in the wallet, or revoking access, signs the user out. Simulated accounts saved by earlier versions stay in `.data/users.json` and are never read.
+Switching accounts in the wallet, or revoking access, signs the user out.
+
+```mermaid
+sequenceDiagram
+  participant W as Wallet
+  participant B as Browser
+  participant N as POST /api/auth/nonce
+  participant V as POST /api/auth/verify
+  B->>N: address, chain id
+  N->>N: Pick a trusted origin
+  N-->>B: nonce, message + signed challenge cookie
+  B->>W: personal_sign(message)
+  W-->>B: signature
+  B->>V: nonce, signature (+ challenge cookie)
+  V->>V: Check cookie, expiry, nonce, signature
+  V-->>B: Session cookie, challenge cookie cleared
+```
+
+The two requests share no server memory, so they may reach different server instances.
+
+| Challenge check | Behaviour |
+| --- | --- |
+| Cookie missing or altered, another nonce, or older than 5 minutes | Refused: "The sign-in request expired. Please try again." |
+| Answered a second time on the same instance | Refused |
+| Replayed on another instance within 5 minutes | Accepted. It takes both the HttpOnly cookie and the signature |
+| Two tabs signing in at once | Only the latest challenge is kept; the other tab has to try again |
+
+### Which origin the message names
+
+The server never takes the origin from an unchecked `Host` header, so a phishing site cannot get a message that names itself.
+
+| Order | Condition | Origin used |
+| --- | --- | --- |
+| 1 | `APP_ORIGIN` is set | `APP_ORIGIN`, whatever address was opened |
+| 2 | The host is `localhost` or `127.0.0.1` | `http://<host>` |
+| 3 | The host equals `VERCEL_PROJECT_PRODUCTION_URL`, `VERCEL_BRANCH_URL` or `VERCEL_URL` | `https://<host>` |
+| 4 | Anything else | None: sign-in fails, naming the host to set in `APP_ORIGIN` |
 
 ### Wallet link on Base
 
@@ -395,7 +436,7 @@ Creating a True Markets wallet also asks the connected wallet to record the link
 | Step | What happens | Code |
 | --- | --- | --- |
 | Notice | Before **Create True Markets wallet**, the dialog says a Base transaction follows and that it is public | [ConnectModal.tsx](src/components/wallet/ConnectModal.tsx) |
-| Approve | `POST /api/registry` takes the wallets from the server's user store (never from the request), reads the registry, signs a 10-minute EIP-712 approval and dry-runs `link()` | [registry.ts](src/app/api/registry/registry.ts), [route.ts](src/app/api/registry/route.ts) |
+| Approve | `POST /api/registry` takes the wallets from the server's database (never from the request), reads the registry, signs a 10-minute EIP-712 approval and dry-runs `link()` | [registry.ts](src/app/api/registry/registry.ts), [route.ts](src/app/api/registry/route.ts) |
 | Send | The browser switches the wallet to Base and asks it to send `link()`; the wallet pays the fee | [useRegistryLink.ts](src/components/wallet/useRegistryLink.ts), [evm.ts](src/components/wallet/evm.ts) |
 | Show | The success dialog and the account menu show **Linked** or **Not linked** (`GET /api/registry`), with a **Link on Base** button to retry | [RegistryLink.tsx](src/components/wallet/RegistryLink.tsx) |
 
@@ -418,8 +459,8 @@ Each connected wallet address gets its own True Markets account, with one Solana
 | --- | --- | --- |
 | Ownership | The server verifies the wallet's signature before it starts a session for that address | [verify/route.ts](src/app/api/auth/verify/route.ts) |
 | Creation | The first request creates the account; later requests return the same one | [client.ts](src/app/api/truemarkets/client.ts) (`openWalletUser`) |
-| Duplicates | A per-address lock stops simultaneous requests from creating more than one account (single server process) | [store.ts](src/app/api/truemarkets/store.ts) (`withLock`) |
-| Storage key | `wallet:<address>:live` in `.data/users.json`. Address capitalization and chain id do not matter | [store.ts](src/app/api/truemarkets/store.ts) (`walletKey`) |
+| Duplicates | A per-address lock in the database stops simultaneous requests, on any instance, from creating more than one account. The first signer key reserved wins | [store.ts](src/app/api/truemarkets/store.ts) (`withLock`, `reservePendingSigner`) |
+| Storage key | `tm_app.users.wallet_address`, the address in lower case. Address capitalization and chain id do not matter | [store.ts](src/app/api/truemarkets/store.ts) (`getUserByWallet`) |
 | Wallet switch | When the app detects another account in the browser wallet, it signs out, so the new address has to sign in itself | [WalletContext.tsx](src/components/wallet/WalletContext.tsx) |
 
 Checked on 2026-11-26 against a local stand-in Gateway (serving the real public asset catalog): sign-in, account creation, refusal of test networks, a completed, a failed and a slow order, the History refresh, the portfolio and a withdrawal. **No order or transfer has been run with live True Markets credentials.**
@@ -436,7 +477,7 @@ Checked on 2026-11-26 against a local stand-in Gateway (serving the real public 
 - Mainnet only: test networks are not offered anywhere.
 - `MAX_ORDER_USD` limits orders given in dollars. It does not limit orders given in shares; a user's [per-order limit](#trading-policy) does.
 - On-chain spot market orders only: no exchange (CeFi), limit or perpetual orders.
-- If True Markets already has a user for a wallet but this server has lost its signer key (`.data/`), the account cannot be reopened.
+- If True Markets already has a user for a wallet but its signer key is lost (the database row, or `STORE_ENCRYPTION_KEY`), the account cannot be reopened.
 
 ## Logos, news & asset details
 
@@ -490,34 +531,140 @@ For production, consider serving logos through your own server and using license
 
 **History** in the left menu (also the Portfolio page's **Order History** tab) lists the orders placed from this app: time, side, asset, amount, network, status and **transaction hash**, linked to its mainnet block explorer.
 
-[Panels.tsx](src/components/Panels.tsx) calls [`/api/orders`](src/app/api/orders/route.ts) when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. Only the latest 100 orders are stored. Deposits and withdrawals are not listed.
+[Panels.tsx](src/components/Panels.tsx) calls [`/api/orders`](src/app/api/orders/route.ts) when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. The latest 100 orders are listed. Deposits and withdrawals are not.
+
+## Storage
+
+The server writes no files. Its state is in Supabase PostgreSQL, shared by every instance. It replaces the earlier `.data/` folder and the data held in server memory.
+
+```mermaid
+flowchart LR
+  subgraph S["Next.js server (any number of instances)"]
+    R["Routes, agent, CLI"] --> ST["store.ts<br/>queries, locks"]
+    ST --> E["secrets.ts<br/>AES-256-GCM<br/>STORE_ENCRYPTION_KEY"]
+    ST --> D["db.ts<br/>postgres.js pool"]
+  end
+  D -- "TLS, transaction pooler :6543" --> P
+  subgraph P["Supabase PostgreSQL, schema tm_app"]
+    U[("users")] --- O[("orders")]
+    PS[("pending_signers")]
+    PI[("pending_items")]
+    L[("locks")]
+  end
+```
+
+### Tables
+
+| Table | One row per | Holds | Encrypted | Replaces | Removed |
+| --- | --- | --- | --- | --- | --- |
+| `users` | Browser wallet | Gateway user id, wallets, signer key, policy copy | Signer key | `.data/users.json` | Never by the app |
+| `orders` | Order | The order record | No | `.data/users.json` | Never by the app (latest 100 are loaded) |
+| `pending_signers` | Account being created | Reserved signer key | Yes | `.data/pending-signers.json` | When the account is saved |
+| `pending_items` | Quote, chain question, withdrawal review | What to execute after the user's click | Yes | Server memory | When taken, or after expiry when another of its kind is saved |
+| `locks` | Running critical section | Owner and expiry | No | In-process locks | On release |
+
+Definitions: [db/schema.sql](db/schema.sql). Code: [store.ts](src/app/api/truemarkets/store.ts), [db.ts](src/app/api/truemarkets/db.ts), [secrets.ts](src/app/api/truemarkets/secrets.ts).
+
+### Setup
+
+| Variable | Value | If missing or wrong |
+| --- | --- | --- |
+| `SUPABASE_DATABASE_URL` | Supabase project → **Connect** → **Transaction pooler**: `postgresql://postgres.<ref>:<password>@aws-<n>-<region>.pooler.supabase.com:6543/postgres`. Percent-encode special characters in the password | Account requests fail with a message. The `https://….supabase.co` project URL is refused |
+| `STORE_ENCRYPTION_KEY` | 64 hex characters (`openssl rand -hex 32`), the same everywhere one database is used | Accounts cannot be created or read |
+| `SESSION_SECRET` | A random secret (`openssl rand -hex 32`) | Sign-in fails |
+
+| Command (in `app/`) | What it does | Safe to repeat |
+| --- | --- | --- |
+| `npm run db:setup` | Creates schema `tm_app` and its tables ([setup.mjs](db/setup.mjs)); the SQL can also be run in Supabase's SQL editor | Yes |
+| `npm run db:migrate` | Copies the `:live` accounts, their orders and pending signer keys from `.data/` ([migrate.mjs](db/migrate.mjs)). Reads each key back before reporting success; aborts if the database holds a different one. Prints no key and leaves the files | Yes |
+
+After a successful migration the app no longer reads `.data/`. Keep a secure copy until you have signed in and checked the account, then delete it: it holds unencrypted keys. Old simulated accounts are not copied.
+
+### Concurrency
+
+| Risk with several instances | Guard |
+| --- | --- |
+| Two **Create wallet** requests create two signer keys, and the wrong one is kept | Lock per wallet address; the first key written to `pending_signers` wins; an existing account is never overwritten |
+| **Sign** or **Confirm withdrawal** clicked twice | Taking a held item deletes it in one statement, so only one request gets it |
+| Two quotes signed together pass a 24-hour limit | Lock per user, from the policy check until the order is recorded |
+| An instance stops while holding a lock | The lock expires 30 seconds after its last renewal (renewed every 10 seconds) |
+| A request stalls and its lock expires | The lock is checked again just before execution; if lost, nothing is executed |
+| The database fails before execution | The order is not executed |
+| The database fails after execution | The result is still shown; the `pending` record is refreshed later from the Gateway |
+
+### What the protections cover
+
+| Someone who has | Can | Cannot |
+| --- | --- | --- |
+| A copy of the database | Read wallets, order history and prompts | Read signer keys or held payloads |
+| Write access to the database | Delete data, edit order history (which affects 24-hour limits) or a policy kept there, break locks | Forge a signer key or a payload to sign, move an account to another wallet, or change its withdrawal address |
+| The database and `STORE_ENCRYPTION_KEY` | Read every signer key | Call the Gateway without the organization API key |
+
+| Limit | Detail |
+| --- | --- |
+| Key management | One key in the environment, with no rotation tool. Use a KMS/HSM in production |
+| TLS | Encrypted, but the server certificate is not verified unless the URL sets `sslmode=verify-full` with a trusted certificate |
+| Database role | The app connects as the table owner, which row level security does not restrict |
+| Supabase Free plan | Projects can be paused after a week of low activity and have [no automatic backups](https://supabase.com/pricing). A lost signer key cannot be recovered |
+| Testing | Checked on 2026-11-28 with an in-memory PostgreSQL (PGlite) and a stand-in Gateway: setup, migration, encryption, single use, locks, account creation, signing and withdrawal. **Not yet run against a Supabase project, with several server processes, or on Vercel** |
 
 ## Run
 
 ```bash
 cd app
-cp .env.example .env.local   # fill in credentials (optional)
+cp .env.example .env.local   # fill in the storage settings, then the credentials
 npm install
+npm run db:setup             # once per database: creates the tables
 npm run dev                  # http://localhost:3000
 ```
 
-- **True Markets credentials are required** to create accounts and trade: set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (from the True Markets dashboard; see [API key setup](#api-key-setup)). Without them the header shows **Trading unavailable**; prices, Discover and sign-in still work.
+- **Storage settings are required** to sign in and for everything tied to an account: `SUPABASE_DATABASE_URL`, `STORE_ENCRYPTION_KEY` and `SESSION_SECRET` ([Storage](#storage)). The `db:` scripts need Node 22.18 or later.
+- **True Markets credentials are required** to create accounts and trade: set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (from the True Markets dashboard; see [API key setup](#api-key-setup)). Without them the header shows **Trading unavailable**; prices, Discover and sign-in (with the storage settings) still work.
 - **Real funds.** There is no test mode. Start with small amounts; `MAX_ORDER_USD` caps dollar orders.
-- **Wallet sign-in** needs a browser wallet that supports EIP-6963. On any host other than localhost, set `APP_ORIGIN`. `SESSION_SECRET` is optional.
+- **Wallet sign-in** needs a browser wallet that supports EIP-6963. For a hosted app, see [Deploy on Vercel](#deploy-on-vercel); on other hosts also set `APP_ORIGIN`.
 - Set `NEAR_AI_API_KEY` for the LLM. Without it, a local regex parser replaces it.
 - **Wallet link and on-chain policies** (optional): [deploy the contract](../contracts/README.md#deploy-to-base-mainnet), then set `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` and, preferably, `BASE_RPC_URL` (a trusted endpoint: orders are checked against what it returns).
+
+## Deploy on Vercel
+
+| Step | Action |
+| --- | --- |
+| 1 | Create the tables in the Supabase project: `npm run db:setup` from your machine ([Storage](#storage)) |
+| 2 | Set the project's **Root Directory** to `app` |
+| 3 | Add the variables below under **Settings → Environment Variables** (Vercel does not receive your local `.env` files) |
+| 4 | Redeploy |
+
+| Variable | On Vercel | Value |
+| --- | --- | --- |
+| `SUPABASE_DATABASE_URL` | **Required** | The transaction pooler string (port 6543) |
+| `STORE_ENCRYPTION_KEY` | **Required** | The same value used with this database anywhere else |
+| `SESSION_SECRET` | **Required** | A random secret. The same on all instances; changing it signs everyone out |
+| `APP_ORIGIN` | Usually empty. Required for any address not listed [above](#which-origin-the-message-names), such as a second custom domain, or if system environment variables are not exposed | `https://your-domain` (one origin) |
+| `TM_*`, `NEAR_AI_*`, `MAX_ORDER_USD`, `WALLET_REGISTRY_*`, `BASE_RPC_URL` | As locally | See [.env.example](.env.example) |
+
+Leave **Automatically expose System Environment Variables** on: it provides the `VERCEL_*` addresses. If `APP_ORIGIN` is set for Preview deployments too, their sign-in message names that origin instead of the preview address, so limit it to Production. Preview deployments given the production database act on real accounts.
+
+| On Vercel | Detail |
+| --- | --- |
+| Accounts, trading, funds, Portfolio, History, policy | Stored in Supabase, so any instance can serve any request |
+| Agent skill files | Bundled with the agent routes ([next.config.mjs](next.config.mjs)) |
+| Sign-in challenge replay | Remembered per instance ([Sign-in](#sign-in)) |
+| Region | Choose the same region for the functions and the database to keep queries fast |
+| Status | Production build checked locally. **Not yet verified on a live deployment** |
 
 ## Code map (`app/src`)
 
 | Path | Role |
 | --- | --- |
+| `app/session.ts`, `app/api/auth/` | Signed session and sign-in cookies; `challenges.ts` (trusted origin, EIP-4361 message), `nonce`, `verify` |
 | `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, Discover, Portfolio, Policy, TickerTape, AssetPicker, AssetInfo, AssetLogo, NewsPanel, Chat, ConnectButton, ResultTable, Panels (History), Transaction (status and hash links), `wallet/` (EIP-6963 discovery, sign-in, deposit and withdraw dialogs, Base wallet link) |
 | `app/api/*/route.ts` | HTTP routes: `account`, `registry`, `auth/*`, `balances`, `funds/*`, `agent` (NDJSON stream), `policy`, `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `news`, `profile`, `markets` |
 | `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `pending.ts` (held quotes and chain questions), `types.ts` |
 | `app/api/agent/agent-skills/` | [Agent Skill](https://agentskills.io): `SKILL.md`, `references/`, `route.ts` (`/api/agent/agent-skills`), `scripts/cli/` (`commands.ts`, `parse.ts`, `tmcli.mjs`) |
 | `app/api/policy/` | `policy.ts` (rules and validation), `source.ts` (policy in force, page view), `onchain.ts` (registry reads and `setPolicy` calls), `usage.ts` (24-hour usage), `route.ts` (`/api/policy`) |
+| `../db/` (outside `src`) | `schema.sql`, `setup.mjs`, `migrate.mjs` |
 | `app/api/registry/` | `registry.ts` (Base client, registry reads, link approvals), `route.ts` (`/api/registry`) |
-| `app/api/truemarkets/` (library, no route) | `config.ts` (production URL, required credentials), `client.ts`, `orders.ts` (order status and history refresh), `funds.ts` (deposits, withdrawals), `chains.ts` (wallet chain settings; chain names and IDs in prompts), `catalog.ts` (Stock/ETF names and logos), `market.ts`, `markets.ts` (Discover page data), `portfolio.ts` (Portfolio page data), `signing.ts` (API key loading, ES256 token, P-256 payload stamps), `explorer.ts` (mainnet explorer links), `store.ts` |
+| `app/api/truemarkets/` (library, no route) | `config.ts` (production URL, required credentials), `client.ts`, `orders.ts` (order status and history refresh), `funds.ts` (deposits, withdrawals), `chains.ts` (wallet chain settings; chain names and IDs in prompts), `catalog.ts` (Stock/ETF names and logos), `market.ts`, `markets.ts` (Discover page data), `portfolio.ts` (Portfolio page data), `signing.ts` (API key loading, ES256 token, P-256 payload stamps), `explorer.ts` (mainnet explorer links), `store.ts` (accounts, orders, pending items, locks), `db.ts` (database connection), `secrets.ts` (encryption) |
 
 ## Agent skill & CLI
 
@@ -571,8 +718,9 @@ Mainnets only. **Orders** follows the Gateway's list of spot chains. Chain names
 - Sessions are proven by a wallet signature only. Give the CLI the browser's session cookie: `TMCLI_COOKIE="tm_session=…"`. Whoever holds it can trade and withdraw (to that wallet) with real funds.
 - The registry attestor key (`WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY`) must be a dedicated key with no funds. It only signs link approvals, but whoever holds it can approve false links ([details](../contracts/README.md#security-and-privacy)). The server sends no transactions.
 - `POST /api/agent/agent-skills` uses the same cookie session as the UI. `tmcli` reads the cookie from the environment and stores nothing; a `~/.config/tmcli/config.json` left by an earlier version is unused and can be deleted.
-- Signer private keys are stored server-side only (`.data/users.json`, git-ignored, mode 600). **Use a KMS/HSM in production.** They can sign withdrawals, so back up `.data/` securely. The JSON store, pending quotes and sign-in challenges assume a single server process.
+- Signer private keys are stored server-side only, encrypted in the database with `STORE_ENCRYPTION_KEY`. **Use a KMS/HSM in production.** They can sign withdrawals: keep the key and the database password secret, and back up the key and the database. See [what the protections cover](#what-the-protections-cover).
+- `SESSION_SECRET` signs the sign-in and session cookies. Anyone who has it can forge a session for any wallet, so keep it secret and replace it if it leaks.
 - The price chart uses real closes from the True Markets Market Data API (`/v1/defi/market/prices/candles`, no key). The buttons at its top right pick the period: **1h** (1-minute), **24h** (5-minute), **Week** (hourly), **Month** (4-hour) and **Year** (daily, the default); intraday times are UTC. Tokenized listings are tried as `TICKER`, `TICKERC`, `TICKERX`. A ticker with no data in the chosen period, or none at all, shows a message instead of a line. The header's change is always against the previous daily close. The executed price comes from the Gateway quote.
 - Orders stay on the Gateway API: the Trading API exposes the same order endpoints but acts on one personal account, whereas this app creates a wallet per chat user with `TM-On-Behalf-Of`.
 - Order fields and statuses follow the published Gateway spec but have not been checked against live responses. Verify with a small order first.
-- Orders need an explicit **Sign** click on the quote (human-in-the-loop). Pending quotes and chain questions live in server memory, so they are lost on restart; use a shared store if you run several instances.
+- Orders need an explicit **Sign** click on the quote (human-in-the-loop). Pending quotes are single-use and expire after 2 minutes.

@@ -5,7 +5,7 @@ import type { DepositAsset, FundsOverview, WithdrawAsset, WithdrawQuote, Withdra
 import { evmChain } from "./chains";
 import * as tm from "./client";
 import { isTestNetwork, txLink } from "./explorer";
-import type { StoredUser } from "./store";
+import { putPendingItem, takePendingItem, type StoredUser } from "./store";
 
 /** The Gateway's placeholder address for a chain's native coin. */
 const NATIVE = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
@@ -70,16 +70,12 @@ function units(amount: unknown, decimals: number): bigint {
 // ---------------------------------------------------------------- withdraw: review, then confirm
 
 interface Pending {
-  userId: string;
   quote: WithdrawQuote;
   transferId: string;
   payloads: unknown[];
 }
 
 const TTL_MS = 120_000;
-// globalThis so every route bundle shares one map in dev.
-const g = globalThis as unknown as { __pendingWithdrawals?: Map<string, Pending> };
-const pending = (g.__pendingWithdrawals ??= new Map());
 
 /** Checks a withdrawal and creates the unsigned transfer. The destination is always the user's own wallet. */
 export async function prepareWithdrawal(user: StoredUser, assetId: unknown, amount: unknown): Promise<WithdrawQuote> {
@@ -99,20 +95,20 @@ export async function prepareWithdrawal(user: StoredUser, assetId: unknown, amou
   }
 
   const now = Date.now();
-  for (const [k, v] of pending) if (Date.parse(v.quote.expiresAt) < now) pending.delete(k);
   const quote: WithdrawQuote = {
     withdrawalId: randomUUID(), symbol: asset.symbol, chain: asset.chain, amount: amount as string, to: wallet,
     fee: transfer.fee, received: transfer.received, expiresAt: new Date(now + TTL_MS).toISOString(),
   };
-  pending.set(quote.withdrawalId, { userId: user.userId, quote, transferId: transfer.id, payloads: transfer.payloads });
+  const held: Pending = { quote, transferId: transfer.id, payloads: transfer.payloads };
+  await putPendingItem("withdrawal", quote.withdrawalId, user.userId, held, now + TTL_MS);
   return quote;
 }
 
 /** Signs and executes a reviewed withdrawal. Single use, and only by the user it was prepared for. */
 export async function confirmWithdrawal(user: StoredUser, withdrawalId: unknown): Promise<WithdrawResult> {
-  const p = typeof withdrawalId === "string" ? pending.get(withdrawalId) : undefined;
-  if (!p || p.userId !== user.userId) throw new FundsError("This withdrawal is no longer pending. Check your balance before trying again.");
-  pending.delete(p.quote.withdrawalId);
+  const id = typeof withdrawalId === "string" && /^[0-9a-f-]{36}$/.test(withdrawalId) ? withdrawalId : undefined;
+  const p = id ? await takePendingItem<Pending>("withdrawal", id, user.userId) : undefined;
+  if (!p) throw new FundsError("This withdrawal is no longer pending. Check your balance before trying again.");
   if (Date.parse(p.quote.expiresAt) < Date.now()) throw new FundsError("The review expired. Please start the withdrawal again.");
 
   const signatures = tm.signPayloads(user, p.payloads);

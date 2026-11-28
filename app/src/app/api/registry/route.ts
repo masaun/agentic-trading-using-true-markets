@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import type { Address } from "viem";
+import { StoreError } from "../truemarkets/db";
 import { currentSession, currentUser, sameOrigin } from "../../session";
 import { RegistryError, registryConfig, registryDeployed, registryInfo } from "./registry";
 
@@ -18,7 +19,7 @@ async function respond(prepare: boolean) {
     return NextResponse.json(await registryInfo(config, session.address as Address, user, prepare));
   } catch (e: any) {
     // viem's long messages can carry the RPC URL and its API key, so only the short one leaves the server.
-    const error = e instanceof RegistryError ? e.message : `Could not read the wallet registry on Base. ${e.shortMessage ?? ""}`.trim();
+    const error = e instanceof RegistryError || e instanceof StoreError ? e.message : `Could not read the wallet registry on Base. ${e.shortMessage ?? ""}`.trim();
     return NextResponse.json({ error }, { status: 502 });
   }
 }

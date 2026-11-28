@@ -20,12 +20,13 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
+    S1["Wallet sign-in<br/>api/auth, session.ts<br/>trusted origin, signed challenge and session cookies"]
     R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /policy, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
     A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply<br/>swap request: symbol lookup and reply, no trade"]
     K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, policy, assets, price, orders, order"]
     P["Trading policy<br/>api/policy<br/>rules, Base record, 24-hour usage"]
     T["True Markets client<br/>config.ts, signing.ts, client.ts, orders.ts, chains.ts, explorer.ts"]
-    U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes<br/>policies only without a registry")]
+    U["Storage<br/>store.ts, db.ts, secrets.ts<br/>encrypts signer keys and held payloads"]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
   G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>quotes, orders, execution, tx_hash"]
@@ -40,7 +41,9 @@ flowchart LR
   K -- "check at quote and Sign" --> P
   P --- U
   P -- "24-hour usage: order list" --> T
+  R -- "/auth: nonce, verify" --> S1
   R --- U
+  U -- "SQL over TLS" --> DB[("Supabase PostgreSQL<br/>accounts, orders, policy copy<br/>pending signer keys and items, locks")]
   R -- /prices --> M
   R -- /tickers --> T
   R -- /quotes --> M
@@ -56,15 +59,38 @@ flowchart LR
 | Layer | Role |
 | --- | --- |
 | Browser (Next.js UI) | Menu, Policy page, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
+| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`). Keeps no files: its state is in the database |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. A [swap request](#swaps) gets a reply and no trade |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Storage (Supabase PostgreSQL) | Accounts, signer keys (encrypted), orders, pending quotes and locks, shared by every server instance. See [Storage](#storage) |
 | Trading policy | The user's own rules for orders, recorded in the wallet registry on Base and enforced server-side at quote and at Sign. See [Trading policy](#trading-policy) |
 | True Markets client | ES256 org token, `TM-On-Behalf-Of` on user calls (quotes included), P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
 | True Markets Gateway | Accounts and wallets, assets, quotes, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
+| Wallet sign-in | Sign-In with Ethereum for a trusted origin, with the challenge and the session in signed cookies. See [app/README.md](app/README.md#sign-in) |
 | Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet, and that wallet's trading policy. The server prepares the calls; the connected wallet sends them |
+
+## Storage
+
+The server keeps its data in [Supabase](https://supabase.com) PostgreSQL, so it runs on hosts without a writable disk, such as Vercel. It replaces the earlier `app/.data/` files.
+
+| Data | Kept in | Protection |
+| --- | --- | --- |
+| Accounts, wallets, order history | Supabase | Private schema, row level security |
+| User signer keys, also while an account is being created | Supabase | Encrypted with `STORE_ENCRYPTION_KEY` before writing |
+| Quotes, chain questions and withdrawal reviews waiting for the user | Supabase | Encrypted, single use, expiring |
+| Locks (account creation, signing) | Supabase | Expire if the holder stops |
+| Trading policy and wallet link | [Registry on Base](contracts/README.md) when configured; else the policy is kept in Supabase | On-chain records are public |
+| Session and sign-in state | Signed browser cookies | `SESSION_SECRET` |
+
+| Setup step | Command or action |
+| --- | --- |
+| 1. Set the variables | `SUPABASE_DATABASE_URL` (the **Transaction pooler** string, `postgresql://…:6543/postgres`, not the `https://….supabase.co` URL), `STORE_ENCRYPTION_KEY` and `SESSION_SECRET` |
+| 2. Create the tables | `cd app && npm run db:setup` |
+| 3. Only with earlier `.data/` accounts | `npm run db:migrate` |
+
+Back up `STORE_ENCRYPTION_KEY` and the database: without both, signer keys cannot be recovered. See [app/README.md](app/README.md#storage) for the tables, locks and limits.
 
 ## How True Markets is used
 
@@ -154,7 +180,7 @@ Use the listed symbol. On 2026-11-27 `TSLA` alone was the Robinhood Chain listin
 | Setup | Saving | Read from | Who can change it |
 | --- | --- | --- | --- |
 | [Registry](contracts/README.md) deployed and configured | The connected wallet sends `setPolicy()` on Base and pays the fee. The wallet must be [linked](#wallets-deposits--withdrawals) first | The contract, for your connected wallet and True Markets wallet | Only the connected wallet |
-| No registry (not configured, or no contract at the address) | Saved by the app server | `.data/users.json` | Anyone holding the session cookie |
+| No registry (not configured, or no contract at the address) | Saved by the app server | Supabase (`tm_app.users`) | Anyone holding the session cookie, or with write access to the database |
 
 An on-chain policy is **public and permanent**. Until you save one, a policy already kept on the server stays in force. If Base cannot be read, orders are refused.
 
@@ -177,12 +203,27 @@ The defaults add no restriction beyond the app's built-in checks. True Markets h
 
 See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for details and limits.
 
+## Deploy on Vercel
+
+Set the project's **Root Directory** to `app` and add the environment variables in the Vercel dashboard (local `.env` files are not deployed), then redeploy. Create the tables first ([Storage](#storage)).
+
+| Variable | On Vercel |
+| --- | --- |
+| `SUPABASE_DATABASE_URL` | Required: the transaction pooler string (port 6543) |
+| `STORE_ENCRYPTION_KEY` | Required: the same value used for this database anywhere else |
+| `SESSION_SECRET` | Required (`openssl rand -hex 32`) |
+| `APP_ORIGIN` | Not needed on Vercel's own production, branch and deployment addresses. Set it for any other address |
+| `TM_*`, `NEAR_AI_*`, `MAX_ORDER_USD`, `WALLET_REGISTRY_*`, `BASE_RPC_URL` | As locally |
+
+The storage has been tested locally, not yet on a live Vercel deployment or Supabase project. See [app/README.md](app/README.md#deploy-on-vercel) for details.
+
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | [app/](app/) | Next.js project (UI, internal agent in `src/app/api/agent`, Gateway client); see [app/README.md](app/README.md) |
 | [app/src/app/api/agent/agent-skills/](app/src/app/api/agent/agent-skills/) | Agent Skill (`SKILL.md`, `references/`) and the `tmcli` CLI (`scripts/cli`) |
+| [app/db/](app/db/) | Database tables (`schema.sql`), setup and migration scripts |
 | [contracts/](contracts/) | Foundry project: `TrueMarketsWalletRegistry` (wallet links and trading policies), its tests and deploy script ([contracts/README.md](contracts/README.md)) |
 | [docs/architecture.svg](docs/architecture.svg) | Architecture diagram |
 | `scripts/` | Reserved (currently empty) |
@@ -242,7 +283,7 @@ For production, consider serving logos through your own server and using license
 - The hash is the `tx_hash` the Gateway reports for the order, and links to its `explorer_url`, or to the chain's mainnet explorer. The app never generates a hash.
 - Orders that have not settled are checked again each time the page loads and every minute, for up to 7 days ([orders.ts](app/src/app/api/truemarkets/orders.ts)).
 - Exchange (CeFi) orders have no on-chain transaction, and the page says so.
-- Only the latest 100 orders are stored. Deposits and withdrawals are not listed.
+- The latest 100 orders are listed. Deposits and withdrawals are not.
 
 ## Supported chains & block explorers
 
@@ -262,7 +303,9 @@ Mainnets only. **Orders** follows the Gateway's list of spot chains; the other c
 ## Quick start
 
 ```bash
-cd app && cp .env.example .env.local && npm install && npm run dev
+cd app && cp .env.example .env.local && npm install
+# fill in SUPABASE_DATABASE_URL, STORE_ENCRYPTION_KEY and SESSION_SECRET in .env.local
+npm run db:setup && npm run dev
 ```
 
 Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (an organization API key from the True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. The key file's `private_key` object can be pasted into `TM_API_PRIVATE_KEY` as it is, in single quotes ([API key setup](app/README.md#api-key-setup)). To store policies on Base, [deploy the registry](contracts/README.md#deploy-to-base-mainnet) and set its address. See [app/README.md](app/README.md) for configuration and security notes.

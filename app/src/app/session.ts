@@ -1,8 +1,6 @@
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { promises as fs } from "node:fs";
-import path from "node:path";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { DATA_DIR, getUserByWallet } from "@/app/api/truemarkets/store";
+import { getUserByWallet } from "@/app/api/truemarkets/store";
 
 export const COOKIE = "tm_session";
 const MAX_AGE = 60 * 60 * 24 * 7;
@@ -10,30 +8,43 @@ const MAX_AGE = 60 * 60 * 24 * 7;
 /** Proof of ownership of a browser wallet. */
 export type Session = { kind: "wallet"; address: string };
 
-let secretCache: Promise<Buffer> | undefined;
-
-/** SESSION_SECRET, or a random key generated once under .data/. */
+/** SESSION_SECRET: the same on every server instance, so each can check the others' cookies. */
 function secret() {
-  return (secretCache ??= (async () => {
-    if (process.env.SESSION_SECRET) return Buffer.from(process.env.SESSION_SECRET);
-    const file = path.join(DATA_DIR, "session.key");
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    // "wx" fails if the file exists, so concurrent starts agree on one key.
-    await fs.writeFile(file, randomBytes(32).toString("hex"), { mode: 0o600, flag: "wx" }).catch((e) => {
-      if (e.code !== "EEXIST") throw e;
-    });
-    return Buffer.from((await fs.readFile(file, "utf8")).trim());
-  })());
+  const value = process.env.SESSION_SECRET;
+  if (!value) throw new Error("Set SESSION_SECRET on the server (for example the output of `openssl rand -hex 32`)");
+  return value;
 }
 
-const mac = async (payload: string) => createHmac("sha256", await secret()).update(payload).digest();
+const mac = async (payload: string) => createHmac("sha256", secret()).update(payload).digest();
+
+/** A signed `payload.signature` token. `purpose` keeps one kind of token from being accepted as another. */
+export async function seal(data: object, purpose = "") {
+  const payload = Buffer.from(JSON.stringify(data)).toString("base64url");
+  return `${payload}.${(await mac(purpose + payload)).toString("base64url")}`;
+}
+
+/** The data of a token made by seal() with the same purpose, or nothing if it was altered. Expiry is not checked. */
+export async function unseal(token: string | undefined, purpose = ""): Promise<any> {
+  const [payload, signature] = token?.split(".") ?? [];
+  if (!payload || !signature) return;
+  const expected = await mac(purpose + payload);
+  const given = Buffer.from(signature, "base64url");
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return;
+  return JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+}
+
+/** Vercel deployments are always HTTPS. Elsewhere APP_ORIGIN says whether the app is. */
+export const cookieOptions = (maxAge: number) => ({
+  httpOnly: true,
+  sameSite: "lax" as const,
+  path: "/",
+  maxAge,
+  secure: !!process.env.APP_ORIGIN?.startsWith("https://") || ["production", "preview"].includes(process.env.VERCEL_ENV ?? ""),
+});
 
 export async function startSession(session: Session) {
-  const payload = Buffer.from(JSON.stringify({ ...session, exp: Math.floor(Date.now() / 1000) + MAX_AGE })).toString("base64url");
-  const token = `${payload}.${(await mac(payload)).toString("base64url")}`;
-  (await cookies()).set(COOKIE, token, {
-    httpOnly: true, sameSite: "lax", path: "/", maxAge: MAX_AGE, secure: process.env.APP_ORIGIN?.startsWith("https://") ?? false,
-  });
+  const token = await seal({ ...session, exp: Math.floor(Date.now() / 1000) + MAX_AGE });
+  (await cookies()).set(COOKIE, token, cookieOptions(MAX_AGE));
 }
 
 export async function endSession() {
@@ -41,13 +52,8 @@ export async function endSession() {
 }
 
 export async function currentSession(): Promise<Session | undefined> {
-  const [payload, signature] = (await cookies()).get(COOKIE)?.value.split(".") ?? [];
-  if (!payload || !signature) return;
-  const expected = await mac(payload);
-  const given = Buffer.from(signature, "base64url");
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return;
-  const s = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
-  if (s.kind !== "wallet" || !(s.exp > Date.now() / 1000)) return;
+  const s = await unseal((await cookies()).get(COOKIE)?.value);
+  if (s?.kind !== "wallet" || !(s.exp > Date.now() / 1000)) return;
   return s;
 }
 

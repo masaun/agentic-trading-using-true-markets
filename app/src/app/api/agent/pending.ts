@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { OrderTerms } from "../policy/policy";
+import { putPendingItem, takePendingItem } from "../truemarkets/store";
 
 /** A quote waiting for the wallet owner's decision (step 4: Sign). Held server-side; the browser only gets the id. */
 export interface PendingQuote extends OrderTerms {
@@ -15,23 +16,17 @@ export interface PendingQuote extends OrderTerms {
 }
 
 const TTL_MS = 120_000;
-// globalThis so every route bundle shares one map in dev.
-const g = globalThis as unknown as { __pendingQuotes?: Map<string, PendingQuote> };
-const store = (g.__pendingQuotes ??= new Map());
 
-export function savePending(q: Omit<PendingQuote, "id" | "expiresAt">): PendingQuote {
-  const now = Date.now();
-  for (const [k, v] of store) if (v.expiresAt < now) store.delete(k);
-  const full = { ...q, id: randomUUID(), expiresAt: now + TTL_MS };
-  store.set(full.id, full);
+export async function savePending(q: Omit<PendingQuote, "id" | "expiresAt">): Promise<PendingQuote> {
+  const full = { ...q, id: randomUUID(), expiresAt: Date.now() + TTL_MS };
+  await putPendingItem("quote", full.id, full.userId, full, full.expiresAt);
   return full;
 }
 
 /** Single use: a quote can be signed or cancelled exactly once, and only by the user it was issued to. */
-export function takePending(id: string, userId: string): PendingQuote | "expired" | undefined {
-  const q = store.get(id);
-  if (!q || q.userId !== userId) return undefined;
-  store.delete(id);
+export async function takePending(id: string, userId: string): Promise<PendingQuote | "expired" | undefined> {
+  const q = await takePendingItem<PendingQuote>("quote", id, userId);
+  if (!q) return undefined;
   return q.expiresAt < Date.now() ? "expired" : q;
 }
 
@@ -49,17 +44,15 @@ export interface ChainDraft {
 }
 
 const DRAFT_TTL_MS = 300_000;
-const gd = globalThis as unknown as { __chainDrafts?: Map<string, ChainDraft> };
-const drafts = (gd.__chainDrafts ??= new Map());
 
 /** One per user: a newer order replaces the older question. */
-export function saveDraft(userId: string, d: Omit<ChainDraft, "expiresAt">) {
-  drafts.set(userId, { ...d, expiresAt: Date.now() + DRAFT_TTL_MS });
+export async function saveDraft(userId: string, d: Omit<ChainDraft, "expiresAt">) {
+  const expiresAt = Date.now() + DRAFT_TTL_MS;
+  await putPendingItem("chain", userId, userId, { ...d, expiresAt }, expiresAt);
 }
 
 /** Single use: the user's next message either answers the question or abandons the order. */
-export function takeDraft(userId: string): ChainDraft | undefined {
-  const d = drafts.get(userId);
-  drafts.delete(userId);
+export async function takeDraft(userId: string): Promise<ChainDraft | undefined> {
+  const d = await takePendingItem<ChainDraft>("chain", userId, userId);
   return d && d.expiresAt >= Date.now() ? d : undefined;
 }

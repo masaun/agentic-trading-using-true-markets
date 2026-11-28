@@ -27,7 +27,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     emit({ type: "step", id, label, status, detail });
 
   // The answer to "which chain?". Any other message abandons the waiting order.
-  const draft = takeDraft(user.userId);
+  const draft = await takeDraft(user.userId);
   const answer = chainAnswer(prompt, draft?.chains);
   if (answer) {
     if (!draft) return emit({ type: "reply", text: "No order is waiting for a chain. Send the full order, e.g. “Buy $50 of AAPLC on Base”." });
