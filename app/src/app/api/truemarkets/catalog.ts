@@ -1,3 +1,4 @@
+import { chainLabel } from "./chains";
 import { listAssets } from "./client";
 import type { Stock } from "@/components/types";
 
@@ -16,6 +17,7 @@ interface Listing {
   name?: string;
   icon?: string;
   address?: string | null;
+  chain?: string;
   asset_class?: string;
   issuer?: string;
   tradeable?: boolean;
@@ -39,11 +41,15 @@ function remember(symbol: string, listings: Listing[]) {
 
 /** Stocks and ETFs of the public asset catalog, keyed by upper-case symbol (one entry across chains). */
 function bySymbol(listings: Listing[]) {
-  const map = new Map<string, Listing>();
+  const map = new Map<string, Listing & { chains: Set<string> }>();
   for (const a of listings) {
     if (a.asset_class === "crypto" || a.tradeable === false) continue;
     const key = a.symbol.toUpperCase();
-    if (!map.get(key)?.address) map.set(key, a);
+    const kept = map.get(key);
+    const chains = kept?.chains ?? new Set<string>();
+    // Exchange (CeFi) listings carry no chain.
+    if (a.chain) chains.add(chainLabel(a.chain));
+    map.set(key, { ...(kept?.address ? kept : a), chains });
   }
   return map;
 }
@@ -69,6 +75,7 @@ async function loadStocks(): Promise<Stock[]> {
       name: NAMES[symbol] ?? a.name,
       icon: isImage(a.icon) ? a.icon : undefined,
       address: a.address ?? undefined,
+      chains: [...a.chains],
     };
   });
 }

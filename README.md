@@ -2,7 +2,7 @@
 
 An agentic trading app for the True Markets *Call for Builders*: chat with an AI agent to buy or sell stocks and ETFs through the [True Markets Gateway](https://docs.truemarkets.co/gateway). Intent parsing runs confidentially on [NEAR AI Cloud](https://docs.near.ai).
 
-**Flow:** connect a wallet and sign in → create the True Markets wallet → record the link on Base (one transaction, if the [registry](contracts/README.md) is configured) → deposit funds → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base" or "on chain ID 8453", the Agent asks which one) → **3 Quote** (Gateway quote shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (sign, execute, on-chain settlement) → result table with the transaction hash, linked to its block explorer. Each step is shown live in the chat.
+**Flow:** connect a wallet and sign in → create the True Markets wallet → record the link on Base (one transaction, if the [registry](contracts/README.md) is configured) → deposit funds → optionally set a [trading policy](#trading-policy) (saved on Base with the registry) → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, your trading policy, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base" or "on chain ID 8453", the Agent asks which one) → **3 Quote** (an on-chain Gateway order, not yet executed, shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (policy check again, sign, execute, on-chain settlement) → result table with the transaction hash, linked to its block explorer. Each step is shown live in the chat.
 
 > **Mainnet only, real transactions.** Every signed order, deposit and withdrawal moves real funds. There is no simulation mode and no testnet or devnet support: True Markets credentials are required to create accounts and trade.
 
@@ -20,21 +20,26 @@ flowchart LR
     UI["Menu / Price chart / Chat + result table / Connect Wallet"]
   end
   subgraph S["Next.js server"]
-    R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
-    A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply"]
-    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, assets, price, orders, order"]
+    R["Route handlers<br/>/api/auth, /account, /registry, /balances, /funds, /agent (NDJSON), /agent/confirm, /agent/agent-skills, /policy, /orders, /portfolio, /prices, /tickers, /quotes, /news, /profile, /markets"]
+    A["Internal agent<br/>LLM loop: read SKILL.md, emit command, read result, reply<br/>swap request: symbol lookup and reply, no trade"]
+    K["Agent Skill + tmcli<br/>SKILL.md, references/, scripts/cli<br/>trade --chain (chat asks if none is named), balances, account, policy, assets, price, orders, order"]
+    P["Trading policy<br/>api/policy<br/>rules, Base record, 24-hour usage"]
     T["True Markets client<br/>config.ts, signing.ts, client.ts, orders.ts, chains.ts, explorer.ts"]
-    U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes")]
+    U[("User store<br/>.data/users.json<br/>accounts, orders, tx hashes<br/>policies only without a registry")]
   end
   N["NEAR AI Cloud<br/>TEE-backed LLM"]
-  G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>orders, execution, tx_hash"]
+  G["True Markets Gateway API<br/>api.truemarkets.co, mainnet only<br/>quotes, orders, execution, tx_hash"]
   E["Mainnet block explorers<br/>Basescan, Solscan, Blockscout, ..."]
   M["True Markets Market Data API<br/>candles for the price chart (1h to 1 year)"]
   UI -- HTTP --> R --> A
-  A -- intent --> N
-  A -- command --> K --> T -- HTTPS --> G
+  A -- "intent, up to 4,096 output tokens a turn" --> N
+  A -- command --> K --> T -- "HTTPS, user calls add TM-On-Behalf-Of" --> G
   CLI["tmcli (terminal / external agents)"] -- POST --> R
   R -- /agent/agent-skills --> K
+  R -- "/policy: read, prepare a save" --> P
+  K -- "check at quote and Sign" --> P
+  P --- U
+  P -- "24-hour usage: order list" --> T
   R --- U
   R -- /prices --> M
   R -- /tickers --> T
@@ -43,21 +48,23 @@ flowchart LR
   R -- /profile --> W["Wikipedia + Wikidata<br/>company summaries and facts"]
   A -. "live steps, which chain?" .-> UI
   UI -- "transaction hash link" --> E
-  R -- "/registry: read, sign approval" --> C["TrueMarketsWalletRegistry<br/>Base mainnet (contracts/)"]
-  UI -- "link() sent by the connected wallet" --> C
+  R -- "/registry: read, sign approval" --> C["TrueMarketsWalletRegistry<br/>wallet links and trading policies<br/>Base mainnet (contracts/)"]
+  UI -- "link() and setPolicy() sent by<br/>the connected wallet" --> C
+  P -- "read policyOf()" --> C
 ```
 
 | Layer | Role |
 | --- | --- |
-| Browser (Next.js UI) | Menu, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
-| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
-| Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns) before replying |
-| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
-| True Markets client | ES256 org token, P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
+| Browser (Next.js UI) | Menu, Policy page, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
+| Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`) and a server-side user store |
+| Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. A [swap request](#swaps) gets a reply and no trade |
+| Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
+| Trading policy | The user's own rules for orders, recorded in the wallet registry on Base and enforced server-side at quote and at Sign. See [Trading policy](#trading-policy) |
+| True Markets client | ES256 org token, `TM-On-Behalf-Of` on user calls (quotes included), P-256 payload stamps, Gateway calls, order status and transaction hashes, mainnet explorer links |
 | NEAR AI Cloud | Confidential (TEE) OpenAI-compatible inference that turns a prompt into a JSON intent |
-| True Markets Gateway | Accounts and wallets, assets, orders, execution, balances, transactions |
+| True Markets Gateway | Accounts and wallets, assets, quotes, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
-| Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet. The server signs an approval; the connected wallet sends the transaction |
+| Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet, and that wallet's trading policy. The server prepares the calls; the connected wallet sends them |
 
 ## How True Markets is used
 
@@ -70,11 +77,13 @@ True Markets is the trading and market-data platform behind the app. The [Gatewa
 | **Deposit funds** | Gateway | `GET /v1/gateway/assets`; the deposit itself is an on-chain transfer sent by the browser wallet | Public |
 | **Withdraw** | Gateway | `GET /v1/gateway/balances`, `POST /v1/gateway/transfers`, `POST /v1/gateway/transfers/{id}/execute`, `GET /v1/gateway/transfers/{id}` | Org token; execution also needs the user's signature |
 | Asset list, logos, token supply | Gateway | `GET /v1/gateway/assets` | Public |
-| Quote (step 3) | Gateway | `POST /v1/gateway/orders` | Org token, on behalf of the user |
+| Size and value orders ([order sizing](#order-sizing-and-venue)) | Gateway | `POST /v1/gateway/quotes` | Org token, on behalf of the user |
+| Quote (step 3) | Gateway | `POST /v1/gateway/orders` with `venue: "defi"` | Org token, on behalf of the user |
 | Sign and settle (steps 4-5) | Gateway | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, `GET /v1/gateway/organizations/{org}/transactions` | Org token; execution also needs the user's signature |
 | Order history | Gateway | `GET /v1/gateway/orders/{id}` for orders that have not settled | Org token, on behalf of the user |
 | Balances and portfolio | Gateway | `GET /v1/gateway/balances`, `GET /v1/gateway/portfolio` | Org token, on behalf of the user |
 | Price chart and agent `price` command | Market Data | `GET /v1/defi/market/prices/candles` | Public |
+| 24-hour usage for the [trading policy](#trading-policy) | Gateway | `GET /v1/gateway/orders` | Org token, on behalf of the user |
 | Ticker tape, asset picker, Discover, latest quotes | Market Data | `GET /v1/defi/market/prices/history/batch` | Public |
 
 Without `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY`, prices, Discover and wallet sign-in still work, the header shows **Trading unavailable**, and no account can be created. The app uses the production API; the True Markets UAT sandbox is refused. The Gateway's order and transaction responses have not yet been verified against live credentials. See [app/README.md](app/README.md#how-true-markets-is-used) for authentication, signing and the code behind each endpoint.
@@ -86,18 +95,84 @@ Every buy or sell in the chat runs on a mainnet chain you chose:
 | You type | The Agent |
 | --- | --- |
 | `Buy $50 of AAPLC on Base` or `… on chain ID 8453` | Quotes on that chain |
-| `Buy $50 of SPY` | Asks which chain and shows a button for each chain that lists the ticker. Click one, or reply with a name (`Robinhood`) or chain ID (`4663`) |
+| `Buy $50 of SPY` | Asks which chain and shows a button for each chain that lists the ticker and that your [policy](#trading-policy) allows. Click one, or reply with a name (`Robinhood`) or chain ID (`4663`) |
 | Two chains, or one that does not list the ticker | Asks again with the chains that do |
+| A chain your [policy](#trading-policy) excludes | Says so and offers the allowed ones |
 | A test network (`on Base Sepolia`, `on devnet`) | Refuses it and asks for a mainnet chain. It is never read as the mainnet of the same name |
 | A share listed only under issuer symbols (`Buy $50 of AAPL`) | Names the listed symbols (such as `AAPLC` on Base, `AAPLX` on Solana) and waits for a new order |
 
 Nothing is ordered until you answer, and the quote still needs **Sign**. See [app/README.md](app/README.md#chain-selection) for how it works.
 
+## Order sizing and venue
+
+The app places **on-chain spot market orders** only. The Gateway sizes a buy in dollars and a sell in tokens, so the app converts the other two forms with a Gateway quote and shows both figures before you sign. Every form except a dollar buy is priced with that quote first, requested on behalf of your True Markets user ([why](app/README.md#which-calls-name-the-user)).
+
+| You type | Gateway quote first | Sent to the Gateway | Quote card shows | Counted against dollar limits |
+| --- | --- | --- | --- | --- |
+| `Buy $50 of SPY` | No | $50 | `$50.00` | $50 |
+| `Buy 2 shares of NVDA` | Yes | The quoted dollar amount | `$360.00 (≈ 2 shares)` | The quoted amount |
+| `Sell $25 of TSLA` | Yes | The quoted number of shares | `0.0625 shares (≈ $25.00)` | $25 or the quoted amount, whichever is higher |
+| `Sell 2 shares of TSLA` | Yes | 2 shares | `2 shares (≈ $800.00)` | The quoted amount |
+
+The figures are examples. Orders are sent with `venue: "defi"`: the Gateway's default, `smart`, may route an order to its exchange, which can execute it without a signature. Exchange (CeFi) listings and perpetuals are not traded.
+
+### Swaps
+
+There are **no swaps**: every order trades one asset against dollars. To move from one stock to another, send two orders.
+
+| You type | In the chat |
+| --- | --- |
+| `Sell 2 shares of NVDAC for TSLA`, `Swap NVDAC into TSLA` | No trade. The reply gives the two orders, using the listed symbols |
+| `Sell $0.0003 of NVIDIA for TSLA on Base` | The same, and it says that $0.0003 is below the $0.01 minimum and asks whether you meant shares |
+| `Sell 2 shares of NVDAC for USDC` | An ordinary sell |
+
+| Order | Send, for example | Then |
+| --- | --- | --- |
+| 1 Sell | `Sell 0.0003 shares of NVDAC on Base` | **Sign** the quote, and wait until the order is complete |
+| 2 Buy | `Buy $AMOUNT of TSLAC on Base` | Replace `AMOUNT` with the dollars to spend (at least $0.01), then **Sign** |
+
+Use the listed symbol. On 2026-11-27 `TSLA` alone was the Robinhood Chain listing, and Tesla on Base was `TSLAC`. See [app/README.md](app/README.md#swaps) for the reply rules and limits.
+
+## Trading policy
+
+**Policy** in the left menu lets each user set the rules the Agent must follow for their orders. The terms are the Gateway's own.
+
+| Setting | What you choose | Default |
+| --- | --- | --- |
+| Agent trading | On, or paused (no quotes, no signing) | On |
+| Max per order (USD) | An amount up to the server's `MAX_ORDER_USD` | No limit of your own |
+| Max per 24 hours (USD) | Total value of orders in your True Markets history | No limit |
+| Max orders per 24 hours | 1 to 100 | No limit |
+| Sides | Buy, Sell | Both |
+| Asset classes | Stocks (ETFs included), Crypto | Both |
+| Allowed tickers | Up to 50. `AAPL` also covers `AAPLC`, `AAPLX`, `AAPLON` | Any |
+| Blocked tickers | Up to 50; wins over the allowed list | None |
+| Chains | Any, or a selection of Solana, Base, Robinhood, Hypercore Spot | Any |
+
+### Where it is stored
+
+| Setup | Saving | Read from | Who can change it |
+| --- | --- | --- | --- |
+| [Registry](contracts/README.md) deployed and configured | The connected wallet sends `setPolicy()` on Base and pays the fee. The wallet must be [linked](#wallets-deposits--withdrawals) first | The contract, for your connected wallet and True Markets wallet | Only the connected wallet |
+| No registry (not configured, or no contract at the address) | Saved by the app server | `.data/users.json` | Anyone holding the session cookie |
+
+An on-chain policy is **public and permanent**. Until you save one, a policy already kept on the server stays in force. If Base cannot be read, orders are refused.
+
+### When it applies
+
+| When | What happens |
+| --- | --- |
+| **Check** and **Quote** | An order that breaks a rule is refused with the reason, and no order is created. The chain question offers only allowed chains |
+| **Sign** | Read and checked again, with the latest policy and order history. A refused quote is discarded |
+| Agent and CLI | The same rules apply to chat, `tmcli` and the HTTP endpoint. The Agent can read the policy (`policy` command) but has no command to change it |
+
+The defaults add no restriction beyond the app's built-in checks. True Markets has no policy API in its published specs, so the app enforces these rules. See [app/README.md](app/README.md#trading-policy) for how they are stored and counted.
+
 ## Wallets, deposits & withdrawals
 
 1. **Connect Wallet** lists the browser wallets that announce themselves through [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963). The chosen wallet signs a [Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361) message; no transaction is sent.
 2. **Create True Markets wallet** creates a Gateway user with a Solana and an EVM wallet, linked to that address.
-3. **Link on Base.** The connected wallet is then asked to confirm one Base mainnet transaction that records the link in the [wallet registry](contracts/README.md) and pays its fee in ETH. The record is public and permanent. Rejecting it keeps the account; **Link on Base** in the account menu does it later. This step is off until the contract is deployed and configured.
+3. **Link on Base.** The connected wallet is then asked to confirm one Base mainnet transaction that records the link in the [wallet registry](contracts/README.md) and pays its fee in ETH. The record is public and permanent. Rejecting it keeps the account; **Link on Base** in the account menu or on the Policy page does it later. A [trading policy](#trading-policy) can be saved on Base only for a linked wallet. This step is off until the contract is deployed and configured.
 4. **Deposit funds** sends a stablecoin or native ETH from the browser wallet to the True Markets EVM wallet. **Withdraw** sends a balance back to the browser wallet, after a review step.
 
 See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for details and limits.
@@ -108,13 +183,13 @@ See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for d
 | --- | --- |
 | [app/](app/) | Next.js project (UI, internal agent in `src/app/api/agent`, Gateway client); see [app/README.md](app/README.md) |
 | [app/src/app/api/agent/agent-skills/](app/src/app/api/agent/agent-skills/) | Agent Skill (`SKILL.md`, `references/`) and the `tmcli` CLI (`scripts/cli`) |
-| [contracts/](contracts/) | Foundry project: `TrueMarketsWalletRegistry`, its tests and deploy script ([contracts/README.md](contracts/README.md)) |
+| [contracts/](contracts/) | Foundry project: `TrueMarketsWalletRegistry` (wallet links and trading policies), its tests and deploy script ([contracts/README.md](contracts/README.md)) |
 | [docs/architecture.svg](docs/architecture.svg) | Architecture diagram |
 | `scripts/` | Reserved (currently empty) |
 
 ## Logos, news & asset details
 
-Clicking the asset (top left of the chart) opens **Select Asset**: every Stock and ETF with logo, name, price and daily change, searchable by ticker or name. The selected asset's label carries a **Stock** or **ETF** tag; the catalog has no ETF flag, so funds are recognised by name (in `catalog.ts`, shared with Discover). The news panel and the **About** card follow the selected ticker (side by side below the chart, news on the left; they stack when the pane is narrow). Logos, news and company details are fetched from live sources. ETF summaries are built into the app.
+Clicking the asset (top left of the chart) opens **Select Asset**: every Stock and ETF with logo, name, price and daily change, searchable by ticker or name. Labels at the top narrow the list by asset type (**Stock** or **ETF**) and by network (those the catalog lists, such as Base or Solana); the two filters combine and apply to your holdings too. The selected asset's label carries a **Stock** or **ETF** tag; the catalog has no ETF flag, so funds are recognised by name (in `catalog.ts`, shared with Discover). The news panel and the **About** card follow the selected ticker (side by side below the chart, news on the left; they stack when the pane is narrow). Logos, news and company details are fetched from live sources. ETF summaries are built into the app.
 
 **Logos.** True Markets supplies the image links; third parties host the image files.
 
@@ -156,7 +231,7 @@ For production, consider serving logos through your own server and using license
 
 ## Portfolio page
 
-**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and two tabs: **Balances** (quantity, price, daily change, value, allocation; **Hide Dust** hides holdings under $1) and **Order History**. Selecting a stock or ETF row opens it on **Trade**.
+**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and two tabs: **Balances** (quantity, price, daily change, value, allocation; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown) and **Order History**. Selecting a stock or ETF row opens it on **Trade**.
 
 [Portfolio.tsx](app/src/components/Portfolio.tsx) calls [`/api/portfolio`](app/src/app/api/portfolio/route.ts), built by [portfolio.ts](app/src/app/api/truemarkets/portfolio.ts). Balances, valuations and profit and loss come from the Gateway (`GET /v1/gateway/portfolio`), without test network balances. The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a stand-in Gateway.
 
@@ -171,17 +246,18 @@ For production, consider serving logos through your own server and using license
 
 ## Supported chains & block explorers
 
-| Chain | Family | Chain ID | Chain name | Block explorer |
-|---|---|---|---|---|
-| Base | EVM | 8453 | `base` | [basescan.org](https://basescan.org) |
-| Robinhood Chain | EVM | 4663 | `robinhood` | [robinhoodchain.blockscout.com](https://robinhoodchain.blockscout.com) |
-| Solana | Solana | — | `solana` | [solscan.io](https://solscan.io) |
-| Arbitrum | EVM | 42161 | `arbitrum` | [arbiscan.io](https://arbiscan.io) |
-| Ethereum | EVM | 1 | `ethereum` | [etherscan.io](https://etherscan.io) |
-| Optimism | EVM | 10 | `optimism` | [optimistic.etherscan.io](https://optimistic.etherscan.io) |
-| Polygon | EVM | 137 | `polygon` | [polygonscan.com](https://polygonscan.com) |
+| Chain | Family | Chain ID | Chain name | Orders | Block explorer |
+|---|---|---|---|---|---|
+| Base | EVM | 8453 | `base` | Yes | [basescan.org](https://basescan.org) |
+| Robinhood Chain | EVM | 4663 | `robinhood` | Yes | [robinhoodchain.blockscout.com](https://robinhoodchain.blockscout.com) |
+| Solana | Solana | — | `solana` | Yes | [solscan.io](https://solscan.io) |
+| Hypercore Spot | Hyperliquid | — | `hypercore-spot` | Yes | The Gateway's `explorer_url` |
+| Arbitrum | EVM | 42161 | `arbitrum` | No | [arbiscan.io](https://arbiscan.io) |
+| Ethereum | EVM | 1 | `ethereum` | No | [etherscan.io](https://etherscan.io) |
+| Optimism | EVM | 10 | `optimism` | No | [optimistic.etherscan.io](https://optimistic.etherscan.io) |
+| Polygon | EVM | 137 | `polygon` | No | [polygonscan.com](https://polygonscan.com) |
 
-Mainnets only. In a prompt, give a chain by name (`on Base`) or, for EVM chains, by chain ID (`on chain ID 8453`); names are matched case-insensitively. The tradable chains are those the Gateway catalog lists for the ticker, mostly Solana, Robinhood Chain and Base today. A link uses the Gateway's `explorer_url` first, which also covers chains outside this table; without one, an unlisted chain's hash is shown without a link. Each user gets a Solana and an EVM wallet.
+Mainnets only. **Orders** follows the Gateway's list of spot chains; the other chains are used for deposits, withdrawals and explorer links where the catalog lists them. In a prompt, give a chain by name (`on Base`) or, for EVM chains, by chain ID (`on chain ID 8453`); names are matched case-insensitively. The tradable chains are those the Gateway catalog lists for the ticker, mostly Solana, Robinhood Chain and Base today. A link uses the Gateway's `explorer_url` first, which also covers chains outside this table; without one, an unlisted chain's hash is shown without a link. Each user gets a Solana and an EVM wallet.
 
 ## Quick start
 
@@ -189,4 +265,4 @@ Mainnets only. In a prompt, give a chain by name (`on Base`) or, for EVM chains,
 cd app && cp .env.example .env.local && npm install && npm run dev
 ```
 
-Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. See [app/README.md](app/README.md) for configuration and security notes.
+Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (an organization API key from the True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. The key file's `private_key` object can be pasted into `TM_API_PRIVATE_KEY` as it is, in single quotes ([API key setup](app/README.md#api-key-setup)). To store policies on Base, [deploy the registry](contracts/README.md#deploy-to-base-mainnet) and set its address. See [app/README.md](app/README.md) for configuration and security notes.

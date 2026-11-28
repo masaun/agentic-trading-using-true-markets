@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { Address } from "viem";
 import { currentSession, currentUser, sameOrigin } from "../../session";
-import { RegistryError, registryConfig, registryInfo } from "./registry";
+import { RegistryError, registryConfig, registryDeployed, registryInfo } from "./registry";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,6 +12,7 @@ async function respond(prepare: boolean) {
     if (!config) return NextResponse.json({ status: "off" });
     const session = await currentSession();
     if (!session) return NextResponse.json({ error: "Connect your wallet first" }, { status: 401 });
+    if (!(await registryDeployed(config.address))) return NextResponse.json({ status: "off" });
     const user = await currentUser();
     if (!user) return NextResponse.json({ status: "no-account" });
     return NextResponse.json(await registryInfo(config, session.address as Address, user, prepare));

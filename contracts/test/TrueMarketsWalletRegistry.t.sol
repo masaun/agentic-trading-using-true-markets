@@ -219,6 +219,187 @@ contract TrueMarketsWalletRegistryTest is Test {
         registry.revoke(alice);
     }
 
+    // ---------------------------------------------------------------- policy
+
+    function _policy() internal pure returns (TrueMarketsWalletRegistry.Policy memory p) {
+        bytes12[] memory allowed = new bytes12[](2);
+        allowed[0] = bytes12("SPY");
+        allowed[1] = bytes12("AAPL");
+        bytes12[] memory blocked = new bytes12[](1);
+        blocked[0] = bytes12("TSLA");
+        p = TrueMarketsWalletRegistry.Policy({
+            enabled: true,
+            sides: 1,
+            assetClasses: 3,
+            anyChain: false,
+            chains: 6,
+            maxOrderCents: 10_000,
+            dailyCents: 50_000,
+            dailyOrders: 5,
+            allowedSymbols: allowed,
+            blockedSymbols: blocked
+        });
+    }
+
+    function _assertStored(address connected, address evm, TrueMarketsWalletRegistry.Policy memory expected)
+        internal
+        view
+    {
+        (TrueMarketsWalletRegistry.Policy memory stored, uint64 updatedAt) = registry.policyOf(connected, evm);
+        assertEq(updatedAt, block.timestamp);
+        assertEq(keccak256(abi.encode(stored)), keccak256(abi.encode(expected)));
+    }
+
+    function _set(address connected, address evm, TrueMarketsWalletRegistry.Policy memory p) internal {
+        vm.prank(connected);
+        registry.setPolicy(evm, p);
+    }
+
+    function test_SetPolicy_StoresForThePairAndEmits() public {
+        _link(alice, aliceEvm);
+        vm.expectEmit(true, true, true, true, address(registry));
+        emit TrueMarketsWalletRegistry.PolicySet(alice, aliceEvm);
+        _set(alice, aliceEvm, _policy());
+        _assertStored(alice, aliceEvm, _policy());
+
+        (, uint64 otherPair) = registry.policyOf(alice, bobEvm);
+        (, uint64 otherWallet) = registry.policyOf(bob, aliceEvm);
+        assertEq(otherPair, 0);
+        assertEq(otherWallet, 0);
+    }
+
+    function test_PolicyOf_IsEmptyUntilSet() public view {
+        (TrueMarketsWalletRegistry.Policy memory p, uint64 updatedAt) = registry.policyOf(alice, aliceEvm);
+        assertEq(updatedAt, 0);
+        assertFalse(p.enabled);
+        assertEq(p.allowedSymbols.length, 0);
+    }
+
+    function test_SetPolicy_ReplacesEverything() public {
+        _link(alice, aliceEvm);
+        _set(alice, aliceEvm, _policy());
+        vm.warp(block.timestamp + 1 days);
+
+        TrueMarketsWalletRegistry.Policy memory next = _policy();
+        next.enabled = false;
+        next.anyChain = true;
+        next.chains = 0;
+        next.maxOrderCents = 0;
+        next.allowedSymbols = new bytes12[](0);
+        next.blockedSymbols = new bytes12[](0);
+        _set(alice, aliceEvm, next);
+        _assertStored(alice, aliceEvm, next);
+    }
+
+    function test_SetPolicy_RevertsWithoutALink() public {
+        vm.expectRevert(abi.encodeWithSelector(TrueMarketsWalletRegistry.NotLinked.selector, alice));
+        _set(alice, aliceEvm, _policy());
+    }
+
+    function test_SetPolicy_RevertsForAnotherTradingWallet() public {
+        _link(alice, aliceEvm);
+        vm.expectRevert(abi.encodeWithSelector(TrueMarketsWalletRegistry.WalletMismatch.selector, bobEvm));
+        _set(alice, bobEvm, _policy());
+    }
+
+    /// @dev Writes are keyed by the sender, so nobody else can reach Alice's record.
+    function test_SetPolicy_OthersCannotChangeSomeonesPolicy() public {
+        _link(alice, aliceEvm);
+        _set(alice, aliceEvm, _policy());
+
+        TrueMarketsWalletRegistry.Policy memory loose = _policy();
+        loose.maxOrderCents = 0;
+        address[3] memory others = [bob, owner, attestor];
+        for (uint256 i; i < others.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(TrueMarketsWalletRegistry.NotLinked.selector, others[i]));
+            _set(others[i], aliceEvm, loose);
+        }
+        _assertStored(alice, aliceEvm, _policy());
+    }
+
+    function test_Policy_SurvivesUnlinkAndRevokeButCannotBeChanged() public {
+        _link(alice, aliceEvm);
+        _set(alice, aliceEvm, _policy());
+        vm.prank(alice);
+        registry.unlink();
+        _assertStored(alice, aliceEvm, _policy());
+        vm.expectRevert(abi.encodeWithSelector(TrueMarketsWalletRegistry.NotLinked.selector, alice));
+        _set(alice, aliceEvm, _policy());
+
+        _link(alice, aliceEvm);
+        vm.prank(owner);
+        registry.revoke(alice);
+        _assertStored(alice, aliceEvm, _policy());
+    }
+
+    function _expectInvalid(TrueMarketsWalletRegistry.Policy memory p) internal {
+        vm.expectRevert(TrueMarketsWalletRegistry.InvalidPolicy.selector);
+        _set(alice, aliceEvm, p);
+    }
+
+    function test_SetPolicy_RevertsOnMeaninglessValues() public {
+        _link(alice, aliceEvm);
+        TrueMarketsWalletRegistry.Policy memory p = _policy();
+        p.sides = 0;
+        _expectInvalid(p);
+        p.sides = 4;
+        _expectInvalid(p);
+        p = _policy();
+        p.assetClasses = 0;
+        _expectInvalid(p);
+        p.assetClasses = 4;
+        _expectInvalid(p);
+        p = _policy();
+        p.chains = 0;
+        _expectInvalid(p);
+        p = _policy();
+        p.anyChain = true;
+        _expectInvalid(p);
+        p = _policy();
+        p.dailyOrders = 101;
+        _expectInvalid(p);
+        p = _policy();
+        p.allowedSymbols = new bytes12[](1);
+        _expectInvalid(p);
+        p = _policy();
+        p.blockedSymbols = new bytes12[](1);
+        _expectInvalid(p);
+    }
+
+    function test_SetPolicy_AcceptsFiftySymbolsAndNoMore() public {
+        _link(alice, aliceEvm);
+        TrueMarketsWalletRegistry.Policy memory p = _policy();
+        p.allowedSymbols = _symbols(50);
+        p.blockedSymbols = _symbols(50);
+        _set(alice, aliceEvm, p);
+        _assertStored(alice, aliceEvm, p);
+
+        p.allowedSymbols = _symbols(51);
+        _expectInvalid(p);
+    }
+
+    function _symbols(uint256 n) internal pure returns (bytes12[] memory list) {
+        list = new bytes12[](n);
+        for (uint256 i; i < n; i++) {
+            list[i] = bytes12(uint96(i + 1));
+        }
+    }
+
+    function testFuzz_SetPolicy_RoundTrips(bool enabled, uint64 perOrder, uint64 daily, uint8 count, uint16 chains)
+        public
+    {
+        _link(alice, aliceEvm);
+        TrueMarketsWalletRegistry.Policy memory p = _policy();
+        p.enabled = enabled;
+        p.maxOrderCents = perOrder;
+        p.dailyCents = daily;
+        p.dailyOrders = uint16(bound(count, 0, 100));
+        p.anyChain = chains == 0;
+        p.chains = chains;
+        _set(alice, aliceEvm, p);
+        _assertStored(alice, aliceEvm, p);
+    }
+
     // ---------------------------------------------------------------- admin
 
     function test_SetAttestor_InvalidatesOldSignatures() public {

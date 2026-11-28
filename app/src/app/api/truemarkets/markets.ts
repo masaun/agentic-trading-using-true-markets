@@ -73,3 +73,13 @@ export async function listMarkets(): Promise<Overview> {
   pending ??= build().finally(() => { pending = null; });
   return pending;
 }
+
+/** Symbols ranked by tokenized value, largest first: the public data has no trading volume or popularity figure.
+ *  Listings without a value are left out. */
+export async function trendingSymbols() {
+  const { markets } = await listMarkets();
+  return markets
+    .filter((m) => m.value !== undefined)
+    .sort((a, b) => b.value! - a.value!)
+    .map((m) => m.symbol);
+}

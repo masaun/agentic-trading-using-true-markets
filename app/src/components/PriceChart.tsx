@@ -2,11 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createChart, type IChartApi, type ISeriesApi } from "lightweight-charts";
+import AssetLabels from "./AssetLabels";
 import AssetLogo from "./AssetLogo";
 import AssetPicker from "./AssetPicker";
 import { DEFAULT_PERIOD, PERIODS, periodOf, type PeriodId } from "./periods";
 import type { Quote, Stock } from "./types";
 import { REFRESH } from "./useQuotes";
+import { useTrending } from "./useTrending";
 
 export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
   symbol: string; onSymbol: (s: string) => void; stocks: Stock[]; loading: boolean;
@@ -23,6 +25,8 @@ export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
   const status = view?.key === key ? view.status : "loading";
   const quote = last?.symbol === symbol ? last.quote : undefined;
   const [open, setOpen] = useState(false);
+  // Loaded with the chart so that the asset list is already ordered when it opens.
+  const ranking = useTrending(open);
   const close = useCallback(() => setOpen(false), []);
   const pick = (t: string) => { onSymbol(t); setOpen(false); };
   const stock = stocks.find((s) => s.symbol === symbol);
@@ -75,7 +79,7 @@ export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
           <span className="asset-id">
             <span className="sym">
               {symbol}
-              {stock?.etf !== undefined && <span className="tag">{stock.etf ? "ETF" : "Stock"}</span>}
+              {stock && <AssetLabels stock={stock} />}
               <span className="caret" aria-hidden>▾</span>
             </span>
             {stock?.name && <span className="asset-sub">{stock.name}</span>}
@@ -88,7 +92,7 @@ export default function PriceChart({ symbol, onSymbol, stocks, loading }: {
           </>
         )}
       </div>
-      {open && <AssetPicker stocks={stocks} loading={loading} selected={symbol} onPick={pick} onClose={close} />}
+      {open && <AssetPicker stocks={stocks} loading={loading} ranking={ranking} selected={symbol} onPick={pick} onClose={close} />}
       <div className="chart-card">
         <div className="period-bar" role="group" aria-label="Chart period">
           {PERIODS.map((p) => (

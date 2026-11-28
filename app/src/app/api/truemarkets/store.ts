@@ -1,5 +1,6 @@
 import { promises as fs } from "node:fs";
 import path from "node:path";
+import type { TradingPolicy } from "@/app/api/policy/policy";
 import type { TxLink } from "@/components/types";
 import type { SignerKeypair } from "./signing";
 
@@ -15,6 +16,8 @@ export interface OrderRecord {
   symbol: string;
   side: string;
   amount: string;
+  /** USD value counted by the 24-hour policy limit while the Gateway does not list the order. */
+  usd?: number;
   status: string;
   chain?: string;
   /** "defi" orders settle on-chain; "cefi" (exchange) orders have no transaction hash. */
@@ -33,6 +36,8 @@ export interface StoredUser {
   signer: SignerKeypair;
   createdAt: string;
   orders: OrderRecord[];
+  /** Saved on the Policy page while no registry is configured. A record on Base replaces it (see policy/source.ts). */
+  policy?: TradingPolicy;
 }
 
 /**
@@ -100,6 +105,12 @@ export async function saveUser(u: StoredUser) {
     const all = await readAll();
     all[walletKey(u.externalWallet)] = u;
     await writeJson(USERS, all);
+  });
+}
+
+export async function saveTradingPolicy(userId: string, policy: TradingPolicy) {
+  await updateUser(userId, (u) => {
+    u.policy = policy;
   });
 }
 

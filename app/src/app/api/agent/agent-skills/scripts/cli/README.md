@@ -8,11 +8,11 @@ One command registry, three callers:
 | `tmcli` terminal / external agents | `tmcli.mjs` → `POST /api/agent/agent-skills` → `execute(argv, ctx)` |
 | Anyone with a session cookie | `curl -b … -d '{"command":"price AAPL"}' …/api/agent/agent-skills` |
 
-Because every path ends in [commands.ts](commands.ts), guardrails (`MAX_ORDER_USD`, one trade per request, input validation) apply identically.
+Because every path ends in [commands.ts](commands.ts), guardrails (the user's [trading policy](../../../../../../../README.md#trading-policy), `MAX_ORDER_USD`, one trade per request, input validation) apply identically.
 
 | File | Role |
 | --- | --- |
-| [commands.ts](commands.ts) | Command definitions (`trade`, `confirm`, `balances`, `account`, `assets`, `price`, `orders`, `order`, `skill`), help text |
+| [commands.ts](commands.ts) | Command definitions (`trade`, `confirm`, `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`, `skill`), help text |
 | [parse.ts](parse.ts) | Tokenizer (rejects shell metacharacters) and flag parser |
 | [index.ts](index.ts) | `execute()` — never throws, returns `{ ok, text, data }` |
 | [tmcli.mjs](tmcli.mjs) | Zero-dependency Node client; takes the session cookie from `TMCLI_COOKIE` and stores nothing |
@@ -25,6 +25,7 @@ Every confirmed order spends real funds on mainnet. The CLI acts as the wallet s
 npm run dev                       # in app
 export TMCLI_COOKIE="tm_session=…"
 npm run cli -- price SPY --days 30
+npm run cli -- policy                                   # your rules and the last 24 hours' use
 npm run cli -- trade buy SPY --usd 50 --dry-run
 npm run cli -- trade buy AAPLC --usd 50 --chain base    # pick the chain by name
 npm run cli -- trade buy AAPLC --usd 50 --chain 8453    # or by chain ID
@@ -35,7 +36,7 @@ npm run cli -- orders --limit 5                         # status and explorer li
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
 
-Without `--chain`, the terminal and HTTP callers use the first on-chain listing. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
+Without `--chain`, the terminal and HTTP callers use the first listing the policy allows. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
 
 ## True Markets APIs behind each command
 
@@ -43,17 +44,18 @@ Without `--chain`, the terminal and HTTP callers use the first on-chain listing.
 
 | Command | True Markets calls |
 | --- | --- |
-| `trade` | `GET /v1/gateway/assets`, then `POST /v1/gateway/orders` for the quote (`--dry-run` stops after the first) |
-| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found (`--cancel` calls none) |
+| `trade` | `GET /v1/gateway/assets`; `POST /v1/gateway/quotes` for a share buy or any sell; then `POST /v1/gateway/orders` (`venue: "defi"`) for the quote (`--dry-run` stops before it). With a 24-hour limit, also `GET /v1/gateway/orders` |
+| `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found; first `GET /v1/gateway/orders` if the policy has a 24-hour limit (`--cancel` calls none) |
 | `balances` | `GET /v1/gateway/balances` |
-| `assets` | `GET /v1/gateway/assets` |
+| `assets` | `GET /v1/gateway/assets` (on-chain spot listings only are shown) |
 | `price` | `GET /v1/defi/market/prices/candles` |
 | `orders` | `GET /v1/gateway/orders/{id}` for recent orders that have not settled |
 | `order` | `GET /v1/gateway/orders/{id}` |
 | `account` | None (read from the server's user store) |
+| `policy` | `GET /v1/gateway/orders` for the usage; the policy itself comes from Base or the user store |
 | `skill` | None (reads the skill's Markdown files) |
 
-Calls that need credentials use an org token, and per-user calls add `TM-On-Behalf-Of`. See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
+Calls that need credentials use an org token, and per-user calls, quotes included, add `TM-On-Behalf-Of` ([which calls name the user](../../../../../../../README.md#which-calls-name-the-user)). See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
 
 ## Adding a command
 

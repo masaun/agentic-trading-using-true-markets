@@ -7,6 +7,7 @@ import Chat from "@/components/Chat";
 import ConnectButton from "@/components/ConnectButton";
 import Discover from "@/components/Discover";
 import Portfolio from "@/components/Portfolio";
+import Policy from "@/components/Policy";
 import { History } from "@/components/Panels";
 import TickerTape from "@/components/TickerTape";
 import AssetInfo from "@/components/AssetInfo";
@@ -58,6 +59,11 @@ export default function Home() {
           </div>
         )}
         {view === "history" && <div className="single"><History account={account} /></div>}
+        {view === "policy" && (
+          <div className="single">
+            <Policy key={account?.userId ?? "none"} account={account} />
+          </div>
+        )}
       </main>
     </div>
   );

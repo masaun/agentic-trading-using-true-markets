@@ -42,8 +42,24 @@ export function registryConfig() {
   return { address: getAddress(address), key: key as Hex };
 }
 
+export const baseClient = () => createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined) });
+
+/** The last address seen with code. Only a positive answer is kept, so a later deployment needs no restart. */
+let deployedAt: Address | undefined;
+
+/** False while nothing is deployed at the configured address, e.g. one printed by a simulation without `--broadcast`. */
+export async function registryDeployed(address: Address) {
+  if (deployedAt === address) return true;
+  if (!(await baseClient().getCode({ address }))) {
+    console.warn(`Wallet registry is off: no contract at WALLET_REGISTRY_ADDRESS ${address} on Base.`);
+    return false;
+  }
+  deployedAt = address;
+  return true;
+}
+
 /** The True Markets wallets of an account, as the contract stores them. */
-function tradingWallets(user: StoredUser) {
+export function tradingWallets(user: StoredUser) {
   const evm = user.wallets.find((w) => w.chain_family === "evm")?.address;
   if (!evm || !isAddress(evm, { strict: false })) throw new RegistryError("This account has no True Markets EVM wallet.");
   const solana = user.wallets.find((w) => w.chain_family === "solana")?.address;
@@ -64,7 +80,7 @@ function solanaKey(address: string): Hex {
 export async function registryInfo(config: NonNullable<ReturnType<typeof registryConfig>>, owner: Address, user: StoredUser, prepare: boolean): Promise<RegistryInfo> {
   if (user.externalWallet.toLowerCase() !== owner.toLowerCase()) throw new RegistryError("Only a wallet's own account can be recorded.");
   const { evmWallet, solanaWallet } = tradingWallets(user);
-  const client = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined) });
+  const client = baseClient();
   const chain = evmChain("base")!;
   const url = `${chain.explorer}/address/${config.address}#readContract`;
 

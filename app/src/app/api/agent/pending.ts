@@ -1,16 +1,14 @@
 import { randomUUID } from "node:crypto";
+import type { OrderTerms } from "../policy/policy";
 
 /** A quote waiting for the wallet owner's decision (step 4: Sign). Held server-side; the browser only gets the id. */
-export interface PendingQuote {
+export interface PendingQuote extends OrderTerms {
   id: string;
   userId: string;
   orderId: string;
   payloads: any[];
-  symbol: string;
-  side: "buy" | "sell";
   amount: string;
   assetClass: string;
-  chain: string;
   venue: string;
   prompt: string;
   expiresAt: number;

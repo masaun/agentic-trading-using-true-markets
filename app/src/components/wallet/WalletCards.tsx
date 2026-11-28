@@ -15,6 +15,12 @@ const amount = (value: string) => {
 };
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
+/** USD value of the priced balances; "—" while unknown, or when none of the balances has a price. */
+export const equityOf = (rows: TokenBalance[] | undefined) => {
+  const priced = rows?.filter((b) => b.value !== undefined) ?? [];
+  return !rows || (rows.length && !priced.length) ? "—" : money(priced.reduce((sum, b) => sum + b.value!, 0));
+};
+
 function Address({ address, wallet }: { address: string; wallet: string }) {
   const { state, copy } = useCopy();
   return (
@@ -31,7 +37,7 @@ function Card({ title, address, rows, loading, actions }: {
 }) {
   const priced = rows?.filter((b) => b.value !== undefined) ?? [];
   const unpriced = rows?.filter((b) => b.value === undefined).map((b) => b.symbol) ?? [];
-  const equity = !rows || (rows.length && !priced.length) ? "—" : money(priced.reduce((sum, b) => sum + b.value!, 0));
+  const equity = equityOf(rows);
   return (
     <section className="wallet-card" aria-label={title}>
       <div className="card-top">
