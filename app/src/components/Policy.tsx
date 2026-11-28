@@ -108,7 +108,7 @@ function Storage({ view }: { view: PolicyView }) {
     <section className="card pl-card" aria-label="Storage">
       <div className="pl-store">
         <h3>Storage</h3>
-        <span className={`badge ${source === "base" ? "ok" : "warn"}`}>{source === "base" ? "Read from Base" : "Not on Base yet"}</span>
+        <span className={`badge ${source === "base" ? "ok" : "warn"}`}>{source === "base" ? "Read from on-chain (Base)" : "Not on Base yet"}</span>
       </div>
       <dl className="pl-wallets">
         <div><dt>Connected wallet</dt><dd className="addr" title={onchain.connectedWallet}>{short(onchain.connectedWallet)}</dd></div>
@@ -293,7 +293,7 @@ export default function Policy({ account }: { account: Account | null }) {
 
       {onBase && <p className="note">Saving sends a transaction on Base from your connected wallet, which pays the fee. The policy, ticker lists and limits included, is public and permanent.</p>}
       <div className="pl-actions">
-        <button className="btn" disabled={!canSave}>{progress || (onBase ? "Save to Base" : "Save policy")}</button>
+        <button className="btn" disabled={!canSave}>{progress || (onBase ? "Save to on-chain (Base)" : "Save policy")}</button>
         <button type="button" className="btn ghost" disabled={!dirty || saving} onClick={() => { setForm(toForm(view.policy, chains)); setError(""); }}>Discard changes</button>
         <button type="button" className="btn ghost" disabled={saving || fingerprint(form) === fingerprint(toForm(defaults, chains))} onClick={() => set(toForm(defaults, chains))}>Reset to defaults</button>
         <span role="status" className="note">
