@@ -26,7 +26,6 @@ export default function Home() {
       <Sidebar view={view} onChange={setView} />
       <header className="topbar">
         <h1>Agentic Trading <span className="muted">on True Markets</span></h1>
-        <span className="pill" title="Orders, deposits and withdrawals are real transactions on mainnet">Mainnet · real funds</span>
         {ready && !configured && <span className="pill warn" title="Set TM_ORGANIZATION_ID, TM_API_KEY_ID and TM_API_PRIVATE_KEY on the server, then restart it">Trading unavailable: credentials missing</span>}
         <TickerTape stocks={stocks} onPick={(s) => { setSymbol(s); setView("trade"); }} />
         {ready && <ConnectButton onNavigate={setView} />}
