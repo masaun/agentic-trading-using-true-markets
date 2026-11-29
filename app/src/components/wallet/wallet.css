@@ -29,6 +29,8 @@
 .icon { flex: none; width: 20px; height: 20px; }
 .wallet-cards { display: flex; flex-direction: column; gap: 4px; }
 .wallet-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; background: var(--panel2); }
+/* The total, around the wallets it adds up: outlined, so that their filled cards stand out inside it. */
+.wallet-card.wallet-total { border: 1px solid var(--line); border-radius: 16px; background: none; }
 .card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .card-summary { min-width: 0; }
 .card-title { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; color: var(--muted); font-size: 13px; }
