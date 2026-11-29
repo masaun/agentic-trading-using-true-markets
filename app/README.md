@@ -450,6 +450,7 @@ Set it as `WALLET_REGISTRY_ADDRESS` in `.env.local`.
 | Notice | Before **Create True Markets wallet**, the dialog says a Base transaction follows and that it is public | [ConnectModal.tsx](src/components/wallet/ConnectModal.tsx) |
 | Approve | `POST /api/registry` takes the wallets from the server's database (never from the request), reads the registry, signs a 10-minute EIP-712 approval and dry-runs `link()` | [registry.ts](src/app/api/registry/registry.ts), [route.ts](src/app/api/registry/route.ts) |
 | Send | The browser switches the wallet to Base and asks it to send `link()`; the wallet pays the fee | [useRegistryLink.ts](src/components/wallet/useRegistryLink.ts), [evm.ts](src/components/wallet/evm.ts) |
+| Record | After the transaction confirms, the browser asks for the status again; the server reads the link from Base and stores the registry address on the [`users` row](#tables) | [useRegistryLink.ts](src/components/wallet/useRegistryLink.ts), [registry.ts](src/app/api/registry/registry.ts) |
 | Show | The success dialog, the account menu, the Policy page and the [locked chat](#chat-lock) show the status (`GET /api/registry`), with a **Link on Base** button while **Not linked** | [RegistryLink.tsx](src/components/wallet/RegistryLink.tsx) |
 
 | Situation | Behaviour |
@@ -639,15 +640,18 @@ flowchart LR
 | `pending_items` | Quote, chain question, withdrawal review | What to execute after the user's click | Yes | Server memory | When taken, or after expiry when another of its kind is saved |
 | `locks` | Running critical section | Owner and expiry | No | In-process locks | On release |
 
-Every table also has `true_markets_wallet_registry_contract_address`: the [registry](../contracts/README.md) on Base (`WALLET_REGISTRY_ADDRESS`) the server was configured with when it created the row.
+Every table also has `true_markets_wallet_registry_contract_address`: the [registry](../contracts/README.md) on Base (`WALLET_REGISTRY_ADDRESS`) the server was configured with when it created the row. In `users`, a [wallet link](#wallet-link-on-base) read from Base updates it.
 
 | Case | Value |
 | --- | --- |
-| An order's status is refreshed, or a policy is saved to `users` | Unchanged |
+| The server reads a matching wallet link: after the link transaction confirms, on a later status check, or for a quote or signature | `users`: the registry that holds the link |
+| The link is removed, records other wallets or cannot be read, or a policy is saved | `users`: unchanged |
+| An order is first saved | `orders`: the address at that time |
+| An order's status is refreshed | `orders`: unchanged |
 | A pending item is replaced, or an expired lock is taken over | The address at that time |
-| No valid address configured, a row older than the column, or one copied by `db:migrate` | Null |
+| No valid address configured, a row older than the column, or one copied by `db:migrate` | Null. A `users` row is filled by the next matching link read |
 
-The address is recorded as configured, without checking Base for a contract there. Only `users` and `orders` keep their rows as history.
+When a row is created, the address is recorded as configured, without checking Base for a contract there, so a value in `users` does not by itself prove a link. Only `users` and `orders` keep their rows as history.
 
 Definitions: [db/schema.sql](db/schema.sql). Code: [store.ts](src/app/api/truemarkets/store.ts), [db.ts](src/app/api/truemarkets/db.ts), [secrets.ts](src/app/api/truemarkets/secrets.ts).
 
