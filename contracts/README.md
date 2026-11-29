@@ -2,11 +2,13 @@
 
 A Solidity contract on **Base mainnet** that records which True Markets wallets belong to a connected (browser) wallet, and the [trading policy](#trading-policy) that wallet sets for them. When a user creates a True Markets wallet in the [app](../app/README.md#wallet-link-on-base), their connected wallet sends one transaction that stores the link. Saving on the app's [Policy page](../app/README.md#trading-policy) sends another.
 
-**Deployment status: not deployed yet.** A dry run (`forge script` without `--broadcast`) prints an address but deploys nothing. After deploying, record the address here and set it in the app.
+## Deployed contract
 
-| Network | Chain ID | Address |
-| --- | --- | --- |
-| Base mainnet | 8453 | — |
+**Deployed on Base mainnet**, with its source verified on BaseScan. To use it, [set the address in the app](#deploy-to-base-mainnet) (step 5).
+
+| Contract | Network | Chain ID | Address (BaseScan) |
+| --- | --- | --- | --- |
+| `TrueMarketsWalletRegistry` | Base mainnet | 8453 | [`0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083`](https://basescan.org/address/0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083#code) |
 
 ## How a link is made
 
@@ -115,7 +117,7 @@ forge test
 
 ## Deploy to Base mainnet
 
-Deployment is a one-time, manual step: the app never deploys a contract. It costs real ETH: Foundry measures about 2.1M gas for this version. Check the cost the simulation prints before broadcasting.
+The registry [is already deployed](#deployed-contract): to use it, only step 5 applies. Follow every step to deploy your own. Deployment is a one-time, manual step: the app never deploys a contract. It costs real ETH: Foundry measures about 2.1M gas for this version. Check the cost the simulation prints before broadcasting.
 
 1. Prepare three keys:
 
@@ -143,8 +145,10 @@ Deployment is a one-time, manual step: the app never deploys a contract. It cost
 3. Simulate, check the printed chain ID and the deployer, owner and attestor addresses, then broadcast and verify on Basescan. No `--account` or `--sender` is needed:
 
    ```bash
+   # Simulation only
    forge script script/DeployTrueMarketsWalletRegistry.s.sol --rpc-url base
 
+   # Actual deployment
    forge script script/DeployTrueMarketsWalletRegistry.s.sol --rpc-url base --broadcast --verify
    ```
 
@@ -163,7 +167,7 @@ Deployment is a one-time, manual step: the app never deploys a contract. It cost
    BASE_RPC_URL=<your Base RPC>   # optional; the public endpoint is rate limited. Orders are checked against it
    ```
 
-The script refuses chains other than Base mainnet (8453) and local Anvil (31337). Foundry writes deployment records to `broadcast/`, which is git-ignored, so keep the address in the table above.
+The script refuses chains other than Base mainnet (8453) and local Anvil (31337). Foundry writes deployment records to `broadcast/`, which is git-ignored, so record a new address in the [Deployed contract](#deployed-contract) table. A dry run (`forge script` without `--broadcast`) prints an address but deploys nothing.
 
 ## Security and privacy
 
@@ -177,4 +181,4 @@ The script refuses chains other than Base mainnet (8453) and local Anvil (31337)
 
 ## What has been tested
 
-On 2026-11-27: the Foundry tests (including fuzz tests of links and policies), and the app against a local chain with Base's chain ID: linking, saving and reading policies through a test wallet in a browser, direct contract writes, and an unreadable or wrong-network RPC. On 2026-11-26, before policies were added: a simulated deployment against Base mainnet and a browser run on a local fork of Base. Not tested: a real deployment, a real wallet extension or live True Markets accounts.
+On 2026-11-27: the Foundry tests (including fuzz tests of links and policies), and the app against a local chain with Base's chain ID: linking, saving and reading policies through a test wallet in a browser, direct contract writes, and an unreadable or wrong-network RPC. On 2026-11-26, before policies were added: a simulated deployment against Base mainnet and a browser run on a local fork of Base. Not tested in those runs: a real deployment, a real wallet extension or live True Markets accounts. On 2026-11-29, read calls to the [deployed contract](#deployed-contract) answered on Base mainnet; no link or policy transaction was tested against it.

@@ -433,6 +433,12 @@ The server never takes the origin from an unchecked `Host` header, so a phishing
 
 Creating a True Markets wallet also asks the connected wallet to record the link on Base mainnet, in [TrueMarketsWalletRegistry](../contracts/README.md).
 
+| Contract | Network | Chain ID | Address (BaseScan) |
+| --- | --- | --- | --- |
+| `TrueMarketsWalletRegistry` | Base mainnet | 8453 | [`0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083`](https://basescan.org/address/0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083#code) |
+
+Set it as `WALLET_REGISTRY_ADDRESS` in `.env.local`.
+
 | Step | What happens | Code |
 | --- | --- | --- |
 | Notice | Before **Create True Markets wallet**, the dialog says a Base transaction follows and that it is public | [ConnectModal.tsx](src/components/wallet/ConnectModal.tsx) |
@@ -623,7 +629,7 @@ npm run dev                  # http://localhost:3000
 - **Real funds.** There is no test mode. Start with small amounts; `MAX_ORDER_USD` caps dollar orders.
 - **Wallet sign-in** needs a browser wallet that supports EIP-6963. For a hosted app, see [Deploy on Vercel](#deploy-on-vercel); on other hosts also set `APP_ORIGIN`.
 - Set `NEAR_AI_API_KEY` for the LLM. Without it, a local regex parser replaces it.
-- **Wallet link and on-chain policies** (optional): [deploy the contract](../contracts/README.md#deploy-to-base-mainnet), then set `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` and, preferably, `BASE_RPC_URL` (a trusted endpoint: orders are checked against what it returns).
+- **Wallet link and on-chain policies** (optional): use the [deployed contract](#wallet-link-on-base) or [deploy your own](../contracts/README.md#deploy-to-base-mainnet), then set `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` and, preferably, `BASE_RPC_URL` (a trusted endpoint: orders are checked against what it returns).
 
 ## Deploy on Vercel
 
