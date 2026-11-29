@@ -110,7 +110,7 @@ function Storage({ view }: { view: PolicyView }) {
         <h3>Storage</h3>
         <span className={`badge ${source === "base" || onchain.linked ? "ok" : "warn"}`}>{badge}</span>
       </div>
-      {source !== "base" && onchain.linked && <p className="note">Your connected wallet is linked to your True Markets wallet on Base.</p>}
+      {source !== "base" && onchain.linked && <p className="note">Your connected wallet and your True Markets wallet are linked.</p>}
       <dl className="pl-wallets">
         <div><dt>Connected wallet</dt><dd className="addr" title={onchain.connectedWallet}>{short(onchain.connectedWallet)}</dd></div>
         <div><dt>True Markets wallet</dt><dd className="addr" title={onchain.tradingWallet}>{short(onchain.tradingWallet)}</dd></div>
