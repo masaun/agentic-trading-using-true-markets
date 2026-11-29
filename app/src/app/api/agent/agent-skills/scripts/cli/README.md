@@ -17,6 +17,13 @@ Because every path ends in [commands.ts](commands.ts), guardrails (the [wallet l
 | [index.ts](index.ts) | `execute()`: never throws, returns `{ ok, text, data }`; handles `help` |
 | [tmcli.mjs](tmcli.mjs) | Zero-dependency Node client; takes the session cookie from `TMCLI_COOKIE` and stores nothing |
 
+## Table of contents
+
+- [Use](#use)
+- [True Markets APIs behind each command](#true-markets-apis-behind-each-command)
+- [Adding a command](#adding-a-command)
+- [Reference](#reference)
+
 ## Use
 
 Every confirmed order spends real funds on mainnet. The CLI acts as the wallet signed in to the web app: copy that browser's session cookie. With the wallet registry on, `trade` and `confirm` also need that wallet to be linked on Base (**Link on Base** in the web app).

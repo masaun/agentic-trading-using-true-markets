@@ -2,6 +2,18 @@
 
 A Solidity contract on **Base mainnet** that records which True Markets wallets belong to a connected (browser) wallet, and the [trading policy](#trading-policy) that wallet sets for them. When a user creates a True Markets wallet in the [app](../app/README.md#wallet-link-on-base), their connected wallet sends one transaction that stores the link, and saving on the app's [Policy page](../app/README.md#trading-policy) sends another. The app [accepts no order](../app/README.md#where-the-link-is-checked) until the link is recorded, and its [chat stays locked](../app/README.md#chat-lock) until a policy is saved too.
 
+## Table of contents
+
+- [Deployed contract](#deployed-contract)
+- [How a link is made](#how-a-link-is-made)
+- [Trading policy](#trading-policy)
+- [Contract](#contract)
+- [Setup and tests](#setup-and-tests)
+- [Deploy to Base mainnet](#deploy-to-base-mainnet)
+- [Security and privacy](#security-and-privacy)
+- [What has been tested](#what-has-been-tested)
+- [Reference](#reference)
+
 ## Deployed contract
 
 **Deployed on Base mainnet**, with its source verified on BaseScan. To use it, [set the address in the app](#deploy-to-base-mainnet) (step 5).

@@ -29,6 +29,28 @@
 
 <br>
 
+## Table of contents
+
+- [Introduction](#introduction)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Deployed contract](#deployed-contract)
+- [How True Markets's API is used](#how-true-marketss-api-is-used)
+- [How NEAR AI is used](#how-near-ai-is-used)
+- [Choosing a chain](#choosing-a-chain)
+- [Order sizing and swaps](#order-sizing-and-swaps)
+- [Trading policy](#trading-policy)
+- [Wallets, funds and the chat lock](#wallets-funds-and-the-chat-lock)
+- [Pages](#pages)
+- [Supported chains & block explorers](#supported-chains--block-explorers)
+- [Quick start](#quick-start)
+- [Repository layout](#repository-layout)
+- [Demo video](#demo-video)
+- [Detailed docs of this project](#detailed-docs-of-this-project)
+- [Reference](#reference)
+
+<br>
+
 ## How it works
 
 **Setup, once per wallet**
