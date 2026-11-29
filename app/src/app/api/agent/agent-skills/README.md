@@ -27,3 +27,11 @@ The commands enforce these (swaps excepted), whoever the caller is. The full rul
 | Wallet link | With the registry on, `trade` and `confirm` refuse an unlinked or unreadable link, which ends trading for that run | [Where the link is checked](../../../../../README.md#where-the-link-is-checked) |
 | Trading policy | Checked at `trade` and again at `confirm`. A refusal ends trading for that run. The `policy` command is read-only | [Trading policy](../../../../../README.md#trading-policy) |
 | Swaps | None. Instructions in `SKILL.md`, not a check in the CLI: the model runs no `trade` and replies with two orders. The offline parser does not apply them | [Swaps](../../../../../README.md#swaps) |
+
+## Reference
+
+| Resource | Relevant to |
+| --- | --- |
+| [Agent Skills](https://agentskills.io) | The open format this skill follows |
+| [Agent Skills specification](https://agentskills.io/specification) | `SKILL.md` frontmatter, the `references/` and `scripts/` folders, and progressive disclosure |
+| [NEAR AI OpenAI compatibility](https://docs.near.ai/cloud/guides/openai-compatibility) | The model call that carries the skill in its system prompt |

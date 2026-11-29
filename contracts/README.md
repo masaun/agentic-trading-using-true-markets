@@ -175,3 +175,17 @@ The script refuses chains other than Base mainnet (8453) and local Anvil (31337)
 ## What has been tested
 
 On 2026-11-27: the Foundry tests (including fuzz tests of links and policies), and the app against a local chain with Base's chain ID: linking, saving and reading policies through a test wallet in a browser, direct contract writes, and an unreadable or wrong-network RPC. On 2026-11-26, before policies were added: a simulated deployment against Base mainnet and a browser run on a local fork of Base. Not tested in those runs: a real deployment, a real wallet extension or live True Markets accounts. On 2026-11-29, read calls to the [deployed contract](#deployed-contract) answered on Base mainnet; no link or policy transaction was tested against it.
+
+## Reference
+
+| Resource | Relevant to |
+| --- | --- |
+| [Foundry](https://getfoundry.sh) | Building, testing, deploying and verifying the contract |
+| [forge-std](https://github.com/foundry-rs/forge-std) | Test and script library |
+| [OpenZeppelin Contracts 5.x](https://docs.openzeppelin.com/contracts/5.x/) ([source](https://github.com/OpenZeppelin/openzeppelin-contracts)) | Base library of the registry |
+| [`Ownable2Step`](https://docs.openzeppelin.com/contracts/5.x/api/access#Ownable2Step) | Two-step ownership handover |
+| [`EIP712` and `ECDSA`](https://docs.openzeppelin.com/contracts/5.x/api/utils/cryptography) | Checking the attestor's signature |
+| [EIP-712: Typed structured data hashing and signing](https://eips.ethereum.org/EIPS/eip-712) | The `LinkWallet` approval |
+| [Solidity 0.8.30](https://docs.soliditylang.org/en/v0.8.30/) | Compiler version set in [foundry.toml](foundry.toml) |
+| [Base documentation](https://docs.base.org) | The network the contract is deployed on |
+| [Etherscan API](https://docs.etherscan.io) | Source verification on BaseScan (`ETHERSCAN_API_KEY`) |

@@ -12,7 +12,7 @@ For what the app does, its [architecture diagram](../README.md#architecture), su
 | Trading | [How True Markets is used](#how-true-markets-is-used) · [Chain selection](#chain-selection) · [Trading policy](#trading-policy) |
 | Wallets | [Sign-in, deposits and withdrawals](#wallet-sign-in-deposits-and-withdrawals) |
 | UI | [Market pages and data sources](#market-pages-and-data-sources) |
-| Reference | [Agent skill & CLI](#agent-skill--cli) · [Code map](#code-map-appsrc) · [Security notes](#security-notes) · [Test status](#test-status) |
+| Reference | [Agent skill & CLI](#agent-skill--cli) · [Code map](#code-map-appsrc) · [Security notes](#security-notes) · [Test status](#test-status) · [External links](#reference) |
 
 ## Run
 
@@ -28,7 +28,7 @@ npm run dev                  # http://localhost:3000
 - **True Markets credentials are required** to create accounts and trade: set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (from the True Markets dashboard; see [API key setup](#api-key-setup)). Without them the header shows **Trading unavailable**; prices, Discover and sign-in (with the storage settings) still work.
 - **Real funds.** There is no test mode. Start with small amounts; `MAX_ORDER_USD` caps dollar orders.
 - **Wallet sign-in** needs a browser wallet that supports EIP-6963. For a hosted app, see [Deploy on Vercel](#deploy-on-vercel); on other hosts also set `APP_ORIGIN`.
-- Set `NEAR_AI_API_KEY` for the LLM (`NEAR_AI_MODEL` defaults to `zai-org/GLM-5.1-FP8`). Without the key, a local regex parser replaces it.
+- Set `NEAR_AI_API_KEY` for the LLM, and set `NEAR_AI_MODEL` to a model name or delete its line: the app falls back to `zai-org/GLM-5.1-FP8` only when it is unset, and [.env.example](.env.example) holds a placeholder. Without the key, a local regex parser replaces the LLM. What is sent to the model: [How NEAR AI is used](../README.md#how-near-ai-is-used).
 - All settings, with comments: [.env.example](.env.example). `npm run typecheck` checks the types; `npm run build` and `npm start` run a production build.
 - **Wallet link and on-chain policies** (optional; once on, [trading needs the link](#where-the-link-is-checked), and so does saving a policy): use the [deployed contract](../contracts/README.md#deployed-contract) or [deploy your own](../contracts/README.md#deploy-to-base-mainnet), then set `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` and, preferably, `BASE_RPC_URL` (a trusted endpoint: orders are checked against what it returns).
 
@@ -748,3 +748,16 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 | Live orders and transfers | None has been run with live True Markets credentials in these checks |
 | Hosting | No run against a Supabase project, with several server processes, or on a live Vercel deployment. The production build was checked locally |
 | Contract | See [what has been tested](../contracts/README.md#what-has-been-tested) |
+
+## Reference
+
+| Topic | Resources |
+| --- | --- |
+| True Markets Gateway | [Gateway API](https://docs.truemarkets.co/gateway) · [Quickstart](https://docs.truemarkets.co/gateway/quickstart) · [OpenAPI spec](https://docs.truemarkets.co/openapi/gateway.yaml) · [Trading REST](https://docs.truemarkets.co/api/gateway/trading-rest) |
+| Other True Markets APIs | [Auth](https://docs.truemarkets.co/api/auth/auth-service-api) · [Account](https://docs.truemarkets.co/api/account/true-markets-account-api) · [Market Data](https://docs.truemarkets.co/api/market-data/market-data-service-api) · [Trading API](https://docs.truemarkets.co/trading-api/) (not used by this app) |
+| NEAR AI Cloud | [Documentation](https://docs.near.ai) · [OpenAI compatibility](https://docs.near.ai/cloud/guides/openai-compatibility) · [Models](https://docs.near.ai/cloud/models) · [Private inference](https://docs.near.ai/cloud/private-inference) · [Verification](https://docs.near.ai/cloud/verification) |
+| Agent skill | [Agent Skills specification](https://agentskills.io/specification) |
+| Framework and libraries | [Next.js](https://nextjs.org/docs) · [React](https://react.dev) · [viem](https://viem.sh) · [Lightweight Charts 4.2](https://tradingview.github.io/lightweight-charts/docs/4.2) · [Postgres.js](https://github.com/porsager/postgres) · [scure-base](https://github.com/paulmillr/scure-base) |
+| Storage and hosting | [Connecting to Supabase Postgres](https://supabase.com/docs/guides/database/connecting-to-postgres) · [Vercel system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables) |
+| Wallet standards | [EIP-4361](https://eips.ethereum.org/EIPS/eip-4361) (Sign-In with Ethereum) · [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963) (wallet discovery) · [EIP-712](https://eips.ethereum.org/EIPS/eip-712) (link approvals) · [ERC-1271](https://eips.ethereum.org/EIPS/eip-1271) (smart contract wallets, not supported) |
+| Company data | [Wikimedia REST API](https://www.mediawiki.org/wiki/Wikimedia_REST_API) · [Wikibase API](https://www.mediawiki.org/wiki/Wikibase/API) · [Wikidata Query Service](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |

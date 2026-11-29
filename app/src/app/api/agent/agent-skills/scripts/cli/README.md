@@ -60,3 +60,12 @@ Calls that need credentials use an org token, and per-user calls, quotes include
 ## Adding a command
 
 Add an entry to `COMMANDS` in [commands.ts](commands.ts) (name, summary, usage, examples, `run`), then list it in the table in [../../SKILL.md](../../SKILL.md). `help` is generated from the registry, so the agent and the CLI see it immediately.
+
+## Reference
+
+| Resource | Relevant to |
+| --- | --- |
+| [True Markets Trading REST](https://docs.truemarkets.co/api/gateway/trading-rest) | The Gateway endpoints behind `trade`, `confirm`, `balances`, `assets`, `orders`, `order` and `policy` |
+| [Gateway OpenAPI spec](https://docs.truemarkets.co/openapi/gateway.yaml) | Request and response fields, such as `venue`, `qty` and `qty_unit` |
+| [Market Data Service API](https://docs.truemarkets.co/api/market-data/market-data-service-api) | The price history behind `price` |
+| [Auth Service API](https://docs.truemarkets.co/api/auth/auth-service-api) | The org token used by calls that need credentials |
