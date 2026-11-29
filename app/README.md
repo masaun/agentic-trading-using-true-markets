@@ -6,13 +6,56 @@ Developer reference for the Next.js app: chat-driven trading of stocks and ETFs 
 
 For what the app does, its [architecture diagram](../README.md#architecture), supported chains and how to use it, see the [root README](../README.md).
 
-| Area | Sections |
-| --- | --- |
-| Setup | [Run](#run) · [Deploy on Vercel](#deploy-on-vercel) · [Storage](#storage) |
-| Trading | [How True Markets is used](#how-true-markets-is-used) · [Chain selection](#chain-selection) · [Trading policy](#trading-policy) |
-| Wallets | [Sign-in, deposits and withdrawals](#wallet-sign-in-deposits-and-withdrawals) |
-| UI | [Market pages and data sources](#market-pages-and-data-sources) |
-| Reference | [Agent skill & CLI](#agent-skill--cli) · [Code map](#code-map-appsrc) · [Security notes](#security-notes) · [Test status](#test-status) · [External links](#reference) |
+## Table of contents
+
+- [Run](#run)
+- [Deploy on Vercel](#deploy-on-vercel)
+- [Storage](#storage)
+  - [Tables](#tables)
+  - [Setup](#setup)
+  - [Concurrency](#concurrency)
+  - [What the protections cover](#what-the-protections-cover)
+- [How True Markets is used](#how-true-markets-is-used)
+  - [Authentication and signing](#authentication-and-signing)
+  - [Which calls name the user](#which-calls-name-the-user)
+  - [API key setup](#api-key-setup)
+  - [Endpoints](#endpoints)
+  - [One order, call by call](#one-order-call-by-call)
+  - [Order sizing and venue](#order-sizing-and-venue)
+  - [Swaps](#swaps)
+    - [What the reply contains](#what-the-reply-contains)
+    - [Listed symbols](#listed-symbols)
+  - [Transaction hashes and order status](#transaction-hashes-and-order-status)
+- [Chain selection](#chain-selection)
+- [Trading policy](#trading-policy)
+  - [Saving and reading](#saving-and-reading)
+  - [Enforcement](#enforcement)
+  - [Settings](#settings)
+  - [Rules of enforcement](#rules-of-enforcement)
+  - [How the 24-hour limits are counted](#how-the-24-hour-limits-are-counted)
+  - [Policies saved before this version](#policies-saved-before-this-version)
+- [Wallet sign-in, deposits and withdrawals](#wallet-sign-in-deposits-and-withdrawals)
+  - [Sign-in](#sign-in)
+  - [Which origin the message names](#which-origin-the-message-names)
+  - [Wallet link on Base](#wallet-link-on-base)
+    - [Where the link is checked](#where-the-link-is-checked)
+    - [Chat lock](#chat-lock)
+  - [One True Markets wallet per connected wallet](#one-true-markets-wallet-per-connected-wallet)
+  - [Deposit and withdraw](#deposit-and-withdraw)
+  - [Limits](#limits)
+- [Market pages and data sources](#market-pages-and-data-sources)
+  - [Header and account menu](#header-and-account-menu)
+  - [Price chart](#price-chart)
+  - [Select Asset](#select-asset)
+  - [Logos, news & asset details](#logos-news--asset-details)
+  - [Discover page](#discover-page)
+  - [Portfolio page](#portfolio-page)
+  - [History page](#history-page)
+- [Agent skill & CLI](#agent-skill--cli)
+- [Code map (`app/src`)](#code-map-appsrc)
+- [Security notes](#security-notes)
+- [Test status](#test-status)
+- [Reference](#reference)
 
 ## Run
 
@@ -28,7 +71,7 @@ npm run dev                  # http://localhost:3000
 - **True Markets credentials are required** to create accounts and trade: set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (from the True Markets dashboard; see [API key setup](#api-key-setup)). Without them the header shows **Trading unavailable**; prices, Discover and sign-in (with the storage settings) still work.
 - **Real funds.** There is no test mode. Start with small amounts; `MAX_ORDER_USD` caps dollar orders.
 - **Wallet sign-in** needs a browser wallet that supports EIP-6963. For a hosted app, see [Deploy on Vercel](#deploy-on-vercel); on other hosts also set `APP_ORIGIN`.
-- Set `NEAR_AI_API_KEY` for the LLM, and set `NEAR_AI_MODEL` to a model name or delete its line: the app falls back to `zai-org/GLM-5.1-FP8` only when it is unset, and [.env.example](.env.example) holds a placeholder. Without the key, a local regex parser replaces the LLM. What is sent to the model: [How NEAR AI is used](../README.md#how-near-ai-is-used).
+- Set `NEAR_AI_API_KEY` for the LLM, and set `NEAR_AI_MODEL` to a model name or delete its line: the app falls back to a default LLM only when it is unset, and [.env.example](.env.example) holds a placeholder. Without the key, a local regex parser replaces the LLM. What is sent to the model: [How NEAR AI is used](../README.md#how-near-ai-is-used).
 - All settings, with comments: [.env.example](.env.example). `npm run typecheck` checks the types; `npm run build` and `npm start` run a production build.
 - **Wallet link and on-chain policies** (optional; once on, [trading needs the link](#where-the-link-is-checked), and so does saving a policy): use the [deployed contract](../contracts/README.md#deployed-contract) or [deploy your own](../contracts/README.md#deploy-to-base-mainnet), then set `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` and, preferably, `BASE_RPC_URL` (a trusted endpoint: orders are checked against what it returns).
 

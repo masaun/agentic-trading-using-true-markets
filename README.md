@@ -29,6 +29,28 @@
 
 <br>
 
+## Table of contents
+
+- [Introduction](#introduction)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Deployed contract](#deployed-contract)
+- [How True Markets's API is used](#how-true-marketss-api-is-used)
+- [How NEAR AI is used](#how-near-ai-is-used)
+- [Choosing a chain](#choosing-a-chain)
+- [Order sizing and swaps](#order-sizing-and-swaps)
+- [Trading policy](#trading-policy)
+- [Wallets, funds and the chat lock](#wallets-funds-and-the-chat-lock)
+- [Pages](#pages)
+- [Supported chains & block explorers](#supported-chains--block-explorers)
+- [Quick start](#quick-start)
+- [Repository layout](#repository-layout)
+- [Demo video](#demo-video)
+- [Detailed docs of this project](#detailed-docs-of-this-project)
+- [Reference](#reference)
+
+<br>
+
 ## How it works
 
 **Setup, once per wallet**
@@ -68,6 +90,90 @@
 | Wallet registry (Base) | [Solidity contract](contracts/README.md) recording a connected wallet's True Markets wallets and trading policy |
 | Supabase PostgreSQL | Accounts, encrypted signer keys, orders, pending quotes and locks ([details](app/README.md#storage)) |
 | Public data sources | Yahoo Finance RSS (news), Wikipedia and Wikidata (company details), image hosts named in the catalog (logos) |
+
+### User flow
+
+From connecting a wallet to a settled order, with the wallet registry and NEAR AI configured:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant B as Browser<br/>(UI + wallet)
+  participant S as Next.js server<br/>(agent + tmcli)
+  participant N as NEAR AI Cloud
+  participant T as True Markets APIs
+  participant R as Wallet registry<br/>(Base)
+
+  Note over U,R: Setup, once per wallet
+
+  U->>B: Connect Wallet
+  B->>S: Request a sign-in message
+  S-->>B: Sign-In with Ethereum message
+  U->>B: Sign the message in the wallet
+  B->>S: Signature
+  S-->>B: Session cookie
+  U->>B: Create True Markets wallet
+  B->>S: POST /api/account
+  S->>T: Create user, register signer public key
+  T-->>S: Solana and EVM wallets
+  S-->>B: Account
+  B->>S: POST /api/registry
+  S-->>B: link() transaction to send
+  U->>B: Confirm in the wallet
+  B->>R: link(), fee paid in ETH
+  U->>B: Save a trading policy
+  B->>S: POST /api/policy
+  S-->>B: setPolicy() transaction to send
+  U->>B: Confirm in the wallet
+  B->>R: setPolicy(), fee paid in ETH
+  B->>S: Check the link and the policy
+  S->>R: Read the link and the policy
+  S-->>B: Chat unlocked
+  U->>B: Deposit funds
+  B->>B: Send an on-chain transfer to the True Markets EVM wallet
+
+  Note over U,R: Every order
+
+  U->>B: Prompt, e.g. "Buy $50 of AAPLC on Base"
+  B->>S: POST /api/agent
+  S->>N: SKILL.md, command list and prompt
+  N-->>S: tmcli trade command
+  S->>R: Check the wallet link, read the policy
+  S->>T: Read the order history (24-hour limits only)
+  S->>T: Look up the asset in the catalog
+  alt No single usable chain in the prompt
+    S-->>B: Which chain?
+    U->>B: Pick a chain
+    B->>S: POST /api/agent with the chain (no LLM call)
+    Note over S: Checks run again for that chain
+  end
+  opt Sell in dollars, or buy in shares
+    S->>T: POST /v1/gateway/quotes
+  end
+  S->>T: POST /v1/gateway/orders
+  T-->>S: Order and payloads to sign
+  S-->>B: Quote with Sign / Cancel (expires in 2 minutes)
+
+  alt Sign
+    U->>B: Click Sign
+    B->>S: POST /api/agent/confirm
+    S->>R: Check the link and the policy again
+    S->>S: Sign payloads with the user's signer key
+    S->>T: POST /v1/gateway/orders/{id}/execute
+    loop Until settled, up to 20 reads
+      S->>T: GET /v1/gateway/orders/{id}
+      T-->>S: Status and transaction hash
+    end
+    S-->>B: Result with block explorer link
+  else Cancel
+    U->>B: Click Cancel
+    B->>S: POST /api/agent/confirm
+    S-->>B: Nothing was executed
+  end
+```
+
+A refused check stops the order, and the chat gets the reason. Not shown: after a `trade` command, NEAR AI reads its result and writes the chat reply, except when the app asked which chain.
 
 ## Deployed contract
 
@@ -136,7 +242,7 @@ NEAR AI is not called for **Sign** / **Cancel**, for your answer to ["which chai
 | --- | --- |
 | Endpoint | `POST /chat/completions` on `NEAR_AI_BASE_URL` (default `https://cloud-api.near.ai/v1`), [OpenAI-compatible](https://docs.near.ai/cloud/guides/openai-compatibility) |
 | Authentication | `NEAR_AI_API_KEY`, held by the server only |
-| Model | `NEAR_AI_MODEL`. If unset: `zai-org/GLM-5.1-FP8`, a name NEAR AI's attestation report resolved to `z-ai/glm-5.3-flash` (listed as NEAR AI's own) on 2026-11-30. [.env.example](app/.env.example) holds a placeholder: replace it or delete the line |
+| Model | LLM, set by `NEAR_AI_MODEL`. If unset, the app uses a default LLM. [.env.example](app/.env.example) holds a placeholder: replace it or delete the line |
 | Request settings | Temperature 0, up to 4,096 output tokens per call |
 
 **What is sent to NEAR AI**

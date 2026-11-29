@@ -9,6 +9,12 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 | [scripts/cli/](scripts/cli/) | `tmcli`: the executable actions (trade, balances, price, …). See its [README](scripts/cli/README.md) |
 | [route.ts](route.ts) | `GET /api/agent/agent-skills` (manifest), `POST` (run one command as the logged-in user) |
 
+## Table of contents
+
+- [How the internal agent uses it](#how-the-internal-agent-uses-it)
+- [Rules the skill relies on](#rules-the-skill-relies-on)
+- [Reference](#reference)
+
 ## How the internal agent uses it
 
 1. [../index.ts](../index.ts) loads `SKILL.md` (frontmatter stripped) and the live `help` output generated from `scripts/cli/commands.ts` into the NEAR AI system prompt.

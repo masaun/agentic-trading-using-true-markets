@@ -68,7 +68,7 @@
   <rect x="24" y="394" width="406" height="98" rx="8" class="box ag"/>
   <text x="38" y="416" class="h">NEAR AI Cloud · docs.near.ai</text>
   <text x="38" y="434" class="t">OpenAI-compatible chat completions, inside TEEs</text>
-  <text x="38" y="450" class="s">Default model: zai-org/GLM-5.1-FP8</text>
+  <text x="38" y="450" class="s">Default model: LLM</text>
   <text x="38" y="466" class="s">Up to 4,096 output tokens a turn, reasoning included</text>
   <text x="38" y="482" class="s">Not configured: a local parser maps prompts to commands</text>
   <path class="l" marker-end="url(#a)" marker-start="url(#a)" d="M552 422 H430"/>
