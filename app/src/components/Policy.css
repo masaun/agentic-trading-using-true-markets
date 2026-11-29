@@ -14,7 +14,7 @@
 .pl-group > span { width: 90px; color: var(--muted); }
 .pl-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
 .pl-field { display: flex; flex-direction: column; gap: 4px; }
-.pl-store { display: flex; align-items: center; gap: 10px; }
+.pl-store { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .pl-wallets { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 10px; margin: 0; }
 .pl-wallets dt { color: var(--muted); font-size: 11px; }
 .pl-wallets dd { margin: 0; }

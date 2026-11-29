@@ -306,7 +306,7 @@ sequenceDiagram
 | Setup | Policy in force | Saving |
 | --- | --- | --- |
 | Registry deployed, record exists | The Base record | `POST /api/policy` prepares the call; the connected wallet sends it |
-| Registry deployed, no record yet | The server's saved policy if any, else the defaults. The page says **Not on Base yet** | Same; needs the wallet link |
+| Registry deployed, no record yet | The server's saved policy if any, else the defaults. The page says **Linked**, or **Your True Markets wallet has not linked to your connected wallet yet** | Same; needs the wallet link |
 | Registry deployed, wallet unlinked later | The Base record stays in force; [orders are refused](#where-the-link-is-checked) | Link again first |
 | `WALLET_REGISTRY_ADDRESS` empty, or no contract there | The server's saved policy, else the defaults | `PUT /api/policy` stores it in the database |
 | Base unreadable, wrong network or invalid address | None: orders are refused and the page shows the error | Not possible |
