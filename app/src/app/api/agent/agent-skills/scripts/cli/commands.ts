@@ -8,6 +8,7 @@ import {
 } from "@/app/api/policy/policy";
 import { describePolicy, loadPolicy, policyView, readableError } from "@/app/api/policy/source";
 import { loadUsage } from "@/app/api/policy/usage";
+import { linkViolation } from "@/app/api/registry/registry";
 import * as tm from "@/app/api/truemarkets/client";
 import { chainMatches, isTestNetwork, txLink } from "@/app/api/truemarkets/explorer";
 import { marketData } from "@/app/api/truemarkets/market";
@@ -75,6 +76,20 @@ class PolicyBlock extends Error {
 const enforce = (reason: string | null) => {
   if (reason) throw new PolicyBlock(reason);
 };
+
+/** The wallet link on Base is missing, or could not be checked. */
+class LinkBlock extends Error {}
+
+/** With the registry on, only an account whose wallet link is recorded on Base may trade. */
+async function requireLink(user: StoredUser) {
+  let reason: string | null;
+  try {
+    reason = await linkViolation(user);
+  } catch (e) {
+    throw new LinkBlock(`Your wallet link on Base could not be read, so the order cannot be checked. ${readableError(e)}`);
+  }
+  if (reason) throw new LinkBlock(reason);
+}
 
 /** The policy in force and, if it has a 24-hour limit, the usage. An order that cannot be checked is refused. */
 async function loadRules(user: StoredUser) {
@@ -169,7 +184,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   try {
     // Step 1 - Read: the request has been parsed into a structured order.
     step("read", "Reading your order", "done", `${side.toUpperCase()} ${unit === "usd" ? "$" + amount : amount + " shares"} of ${symbol}${chain ? " on " + chain : ""}`);
-    // Step 2 - Check: risk limits, the owner's policy + catalog lookup (enforced here, so no caller — LLM, CLI or HTTP — can bypass them)
+    // Step 2 - Check: risk limits, the wallet link, the owner's policy + catalog lookup (enforced here, so no caller — LLM, CLI or HTTP — can bypass them)
     step("guard", "Checking order, risk limits and your policy", "running");
     // Amounts are shown and stored in cents, so a finer one would read as a different order ($0.00001 as $0.00).
     if (unit === "usd" && (amount < 0.01 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6)) {
@@ -178,6 +193,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     const max = serverMaxOrderUsd();
     if (unit === "usd" && amount > max) throw new Error(`Amount $${amount} exceeds the per-order limit of $${max}`);
     if (!dry && ctx.tradesLeft.n <= 0) throw new Error("Only one trade may be executed per request");
+    await requireLink(user);
     const { policy, used } = await loadRules(user);
     enforce(orderViolation(policy, side, used));
     // An order in shares is valued once its listing is known.
@@ -296,7 +312,7 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     };
   } catch (e: any) {
     // A refused order ends this run's trading: the agent must not retry with other terms the user did not ask for.
-    if (e instanceof PolicyBlock && !dry) ctx.tradesLeft.n = 0;
+    if ((e instanceof PolicyBlock || e instanceof LinkBlock) && !dry) ctx.tradesLeft.n = 0;
     failAll(e.message);
     return fail(`Order not completed: ${e.message}`);
   }
@@ -329,6 +345,8 @@ export async function settleQuote(user: StoredUser, quoteId: string, decision: "
       step("policy", "Checking your trading policy", "running");
       // Read again: the policy or the history may have changed since the quote.
       const current = (await getUserByWallet(user.externalWallet)) ?? user;
+      // The link too: it can be removed on Base after the quote.
+      await requireLink(current);
       const { policy, used } = await loadRules(current);
       enforce(policyViolation(policy, q, used));
       step("policy", "Checking your trading policy", "done");

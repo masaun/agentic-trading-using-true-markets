@@ -53,6 +53,14 @@ create table if not exists tm_app.locks (
   expires_at timestamptz not null
 );
 
+-- The TrueMarketsWalletRegistry on Base (WALLET_REGISTRY_ADDRESS) the server was configured with when it created the
+-- row. Null: none was configured, or the row is older than this column. Added here so existing tables get it too.
+alter table tm_app.users           add column if not exists true_markets_wallet_registry_contract_address text;
+alter table tm_app.orders          add column if not exists true_markets_wallet_registry_contract_address text;
+alter table tm_app.pending_signers add column if not exists true_markets_wallet_registry_contract_address text;
+alter table tm_app.pending_items   add column if not exists true_markets_wallet_registry_contract_address text;
+alter table tm_app.locks           add column if not exists true_markets_wallet_registry_contract_address text;
+
 alter table tm_app.users           enable row level security;
 alter table tm_app.orders          enable row level security;
 alter table tm_app.pending_signers enable row level security;

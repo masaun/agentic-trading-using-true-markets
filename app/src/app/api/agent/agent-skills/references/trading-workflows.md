@@ -17,6 +17,8 @@ Recipes for combining `tmcli` commands. Read this with `skill references/trading
 - "Where is my money?" → `balances`, `account`.
 
 ## Failure handling
+- `not linked to your True Markets wallet` or `records other True Markets wallets` → pass on the instruction in the reply: only the user can link, in the web app. Do not retry.
+- `wallet link on Base could not be read` → nothing can be ordered until it can: say so and stop.
 - `Blocked by your trading policy` → tell the user the reason; they can change the rule on the **Policy** page. If it says something `could not be read`, nothing can be ordered until it can: say so and stop. Do not retry with other terms.
 - `no on-chain spot listing` → say the app cannot trade it.
 - `submitted order … without asking for your signature` → say so plainly and tell the user to check Order History. Never order again.

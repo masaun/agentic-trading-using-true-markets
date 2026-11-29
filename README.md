@@ -2,7 +2,7 @@
 
 An agentic trading app for the True Markets *Call for Builders*: chat with an AI agent to buy or sell stocks and ETFs through the [True Markets Gateway](https://docs.truemarkets.co/gateway). Intent parsing runs confidentially on [NEAR AI Cloud](https://docs.near.ai).
 
-**Flow:** connect a wallet and sign in → create the True Markets wallet → record the link on Base (one transaction, if the [registry](contracts/README.md) is configured) → deposit funds → optionally set a [trading policy](#trading-policy) (saved on Base with the registry) → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, your trading policy, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base" or "on chain ID 8453", the Agent asks which one) → **3 Quote** (an on-chain Gateway order, not yet executed, shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (policy check again, sign, execute, on-chain settlement) → result table with the transaction hash, linked to its block explorer. Each step is shown live in the chat.
+**Flow:** connect a wallet and sign in → create the True Markets wallet → record the link on Base (one transaction, if the [registry](contracts/README.md) is configured) → save a [trading policy](#trading-policy) on the **Policy** page (on Base with the registry) → the [chat unlocks](#chat-lock) → deposit funds → prompt an order → **1 Read** (NEAR AI, which has read the agent skill, parses it) → **2 Check** (`tmcli trade`: risk guardrails, wallet link, your trading policy, catalog, chain. If the prompt names no chain or chain ID, e.g. "on Base" or "on chain ID 8453", the Agent asks which one) → **3 Quote** (an on-chain Gateway order, not yet executed, shown in the chat with **Sign** / **Cancel**) → **4 Sign** (the user clicks a button; the LLM cannot) → **5 Settle** (link and policy checked again, sign, execute, on-chain settlement) → result table with the transaction hash, linked to its block explorer. Each step is shown live in the chat.
 
 > **Mainnet only, real transactions.** Every signed order, deposit and withdrawal moves real funds. There is no simulation mode and no testnet or devnet support: True Markets credentials are required to create accounts and trade.
 
@@ -17,7 +17,7 @@ Same architecture as a rendered diagram (Mermaid, shown natively on GitHub):
 ```mermaid
 flowchart LR
   subgraph B["Browser - Next.js UI"]
-    UI["Menu / Price chart / Chat + result table / Connect Wallet"]
+    UI["Menu / Price chart / Chat + result table (locked until the wallet link on Base and a saved policy) / Connect Wallet"]
   end
   subgraph S["Next.js server"]
     S1["Wallet sign-in<br/>api/auth, session.ts<br/>trusted origin, signed challenge and session cookies"]
@@ -33,6 +33,7 @@ flowchart LR
   E["Mainnet block explorers<br/>Basescan, Solscan, Blockscout, ..."]
   M["True Markets Market Data API<br/>candles for the price chart (1h to 1 year)"]
   UI -- HTTP --> R --> A
+  UI -- "chat: wallet linked? (/registry)<br/>policy saved? (/policy)" --> R
   A -- "intent, up to 4,096 output tokens a turn" --> N
   A -- command --> K --> T -- "HTTPS, user calls add TM-On-Behalf-Of" --> G
   CLI["tmcli (terminal / external agents)"] -- POST --> R
@@ -54,11 +55,12 @@ flowchart LR
   R -- "/registry: read, sign approval" --> C["TrueMarketsWalletRegistry<br/>wallet links and trading policies<br/>Base mainnet (contracts/)"]
   UI -- "link() and setPolicy() sent by<br/>the connected wallet" --> C
   P -- "read policyOf()" --> C
+  K -- "linkOf() at quote and Sign" --> C
 ```
 
 | Layer | Role |
 | --- | --- |
-| Browser (Next.js UI) | Menu, Policy page, price chart, chat with live steps, chain buttons and result table, Connect Wallet |
+| Browser (Next.js UI) | Menu, Policy page, price chart, chat with live steps, chain buttons and result table ([locked until the wallet is linked and a policy is saved](#chat-lock)), Connect Wallet |
 | Next.js server | Route handlers (`/api/auth`, `/api/account`, `/api/registry`, `/api/balances`, `/api/funds`, `/api/agent` NDJSON stream, `/api/agent/confirm` (Sign / Cancel), `/api/agent/agent-skills`, `/api/policy`, `/api/orders`, `/api/prices`, `/api/tickers`, `/api/quotes`, `/api/news`, `/api/profile`, `/api/markets`). Keeps no files: its state is in the database |
 | Internal agent | NEAR AI reads `SKILL.md` and drives the platform by emitting `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. A [swap request](#swaps) gets a reply and no trade |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) (`SKILL.md`, `references/`) and CLI (`scripts/cli`): `trade` (read → check → quote; stops for the user to pick a chain if none is named, and to sign), `confirm` (human-only: sign → settle → tx hash), `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`. Also exposed at `POST /api/agent/agent-skills` and as the standalone `tmcli.mjs` |
@@ -69,7 +71,7 @@ flowchart LR
 | True Markets Gateway | Accounts and wallets, assets, quotes, orders, execution, balances, transactions |
 | True Markets Market Data API | Public candles (`/v1/defi/market/prices/candles`) behind the stock and ETF price chart (1h, 24h, Week, Month, Year); no API key |
 | Wallet sign-in | Sign-In with Ethereum for a trusted origin, with the challenge and the session in signed cookies. See [app/README.md](app/README.md#sign-in) |
-| Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet, and that wallet's trading policy. The server prepares the calls; the connected wallet sends them |
+| Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet, and that wallet's trading policy. The server prepares the calls and reads the link before every quote and signature; the connected wallet sends the transactions |
 
 ## Deployed contract
 
@@ -169,7 +171,7 @@ Use the listed symbol. On 2026-11-27 `TSLA` alone was the Robinhood Chain listin
 
 ## Trading policy
 
-**Policy** in the left menu lets each user set the rules the Agent must follow for their orders. The terms are the Gateway's own.
+**Policy** in the left menu lets each user set the rules the Agent must follow for their orders. The terms are the Gateway's own. The [chat stays locked](#chat-lock) until a policy is saved.
 
 | Setting | What you choose | Default |
 | --- | --- | --- |
@@ -196,20 +198,56 @@ An on-chain policy is **public and permanent**. Until you save one, a policy alr
 
 | When | What happens |
 | --- | --- |
+| Before any rule | The [wallet link](#wallet-link-required-to-trade) is checked first, when the registry is on |
 | **Check** and **Quote** | An order that breaks a rule is refused with the reason, and no order is created. The chain question offers only allowed chains |
 | **Sign** | Read and checked again, with the latest policy and order history. A refused quote is discarded |
 | Agent and CLI | The same rules apply to chat, `tmcli` and the HTTP endpoint. The Agent can read the policy (`policy` command) but has no command to change it |
 
-The defaults add no restriction beyond the app's built-in checks. True Markets has no policy API in its published specs, so the app enforces these rules. See [app/README.md](app/README.md#trading-policy) for how they are stored and counted.
+The defaults add no restriction beyond the app's built-in checks, and can be saved as they are. True Markets has no policy API in its published specs, so the app enforces these rules. See [app/README.md](app/README.md#trading-policy) for how they are stored and counted.
 
 ## Wallets, deposits & withdrawals
 
 1. **Connect Wallet** lists the browser wallets that announce themselves through [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963). The chosen wallet signs a [Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361) message; no transaction is sent.
 2. **Create True Markets wallet** creates a Gateway user with a Solana and an EVM wallet, linked to that address.
-3. **Link on Base.** The connected wallet is then asked to confirm one Base mainnet transaction that records the link in the [wallet registry](contracts/README.md) and pays its fee in ETH. The record is public and permanent. Rejecting it keeps the account; **Link on Base** in the account menu or on the Policy page does it later. A [trading policy](#trading-policy) can be saved on Base only for a linked wallet. This step is off until the app is configured with the [deployed contract](#deployed-contract).
+3. **Link on Base.** The connected wallet is then asked to confirm one Base mainnet transaction that records the link in the [wallet registry](contracts/README.md) and pays its fee in ETH. The record is public and permanent. Rejecting it keeps the account, but [no order can be placed](#wallet-link-required-to-trade); **Link on Base** in the chat, the account menu or on the Policy page does it later. A [trading policy](#trading-policy) can be saved on Base only for a linked wallet. This step is off until the app is configured with the [deployed contract](#deployed-contract).
 4. **Deposit funds** sends a stablecoin or native ETH from the browser wallet to the True Markets EVM wallet. **Withdraw** sends a balance back to the browser wallet, after a review step.
 
 See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for details and limits.
+
+### Wallet link required to trade
+
+With the registry on, an order needs the link of step 3 recorded on Base. The chat screen and the server both check it.
+
+| Action while not linked | Result |
+| --- | --- |
+| Type in the chat | Disabled |
+| Quote (chat, `tmcli` or HTTP) | Refused with the reason; no order is created |
+| **Sign** / `confirm` | Refused; the quote is discarded and nothing is executed |
+| Cancel a quote, read balances, prices or orders from `tmcli` or HTTP | Allowed |
+| Deposit or withdraw | Allowed |
+
+If Base cannot be read, quotes and signatures are refused. Without a registry, no link is required.
+
+### Chat lock
+
+The chat takes a prompt only after these checks pass, in order.
+
+| # | Check | Applies | Passes when |
+| --- | --- | --- | --- |
+| 1 | Wallet link on Base | With the registry on | The link of step 3 is recorded |
+| 2 | [Trading policy](#trading-policy) | Every account | A policy is saved: on Base, or on the app server |
+
+| State | Chat | What the user sees in the chat |
+| --- | --- | --- |
+| Link being checked | Locked | **Checking your wallet link on Base…** |
+| Not linked, or a different record | Locked | A message asking to link the wallets, with the link status and, if not linked, **Link on Base** |
+| Link could not be checked | Locked | The reason and **Retry** |
+| Policy being checked | Locked | **Checking your trading policy…** |
+| No policy saved | Locked | **Set your trading policy first**, with **Go to the Policy page** and **Check again** |
+| Policy could not be checked | Locked | The reason and **Retry** |
+| Both checks pass | Open | The prompt box |
+
+The server also [checks the link](#wallet-link-required-to-trade) at quote and at Sign. A saved policy is required by the chat screen only: the server, `tmcli` and the HTTP endpoints apply the defaults when there is none ([details](app/README.md#where-the-link-is-checked)).
 
 ## Deploy on Vercel
 

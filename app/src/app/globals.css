@@ -134,6 +134,7 @@ a { color: var(--accent); }
 .badge.ok { color: var(--ok); } .badge.buy { color: var(--ok); } .badge.sell { color: var(--bad); }
 .badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); }
 .composer { padding: 12px; border-top: 1px solid var(--line); display: flex; gap: 8px; }
+.chat-gate { padding: 12px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
 .empty { color: var(--muted); padding: 24px 16px; text-align: center; }
 .modal-bg { position: fixed; inset: 0; background: #0009; display: grid; place-items: center; z-index: 10; }
 .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 22px; width: min(400px, 92vw); display: flex; flex-direction: column; gap: 12px; }

@@ -48,6 +48,8 @@ export default function RegistryLink() {
         <button className="btn" disabled={!!busy} onClick={() => registry.link(userId, address as Address, wallet?.provider)}>{busy ?? "Link on Base"}</button>
       )}
       {!shown && <button className="link" onClick={() => refresh(userId)}>Retry</button>}
+      {/* A transaction that confirms late is noticed only by asking again. */}
+      {status === "unlinked" && tx?.status === "pending" && <button className="link" onClick={() => refresh(userId)}>Check again</button>}
       {info?.url && <a className="note" href={info.url} target="_blank" rel="noreferrer noopener">View the registry contract</a>}
     </div>
   );

@@ -1,6 +1,6 @@
 # True Markets Wallet Registry
 
-A Solidity contract on **Base mainnet** that records which True Markets wallets belong to a connected (browser) wallet, and the [trading policy](#trading-policy) that wallet sets for them. When a user creates a True Markets wallet in the [app](../app/README.md#wallet-link-on-base), their connected wallet sends one transaction that stores the link. Saving on the app's [Policy page](../app/README.md#trading-policy) sends another.
+A Solidity contract on **Base mainnet** that records which True Markets wallets belong to a connected (browser) wallet, and the [trading policy](#trading-policy) that wallet sets for them. When a user creates a True Markets wallet in the [app](../app/README.md#wallet-link-on-base), their connected wallet sends one transaction that stores the link, and saving on the app's [Policy page](../app/README.md#trading-policy) sends another. The app [accepts no order](../app/README.md#where-the-link-is-checked) until the link is recorded, and its [chat stays locked](../app/README.md#chat-lock) until a policy is saved too.
 
 ## Deployed contract
 
@@ -28,6 +28,7 @@ sequenceDiagram
   A->>U: Confirm transaction
   U->>R: link(evmWallet, solanaWallet, deadline, signature)
   R-->>R: Verify, store, emit WalletLinked
+  Note over A,R: Quotes, signatures and chat prompts need linkOf to show this link. The chat also needs a saved policy
 ```
 
 A link needs two proofs:
@@ -52,6 +53,7 @@ sequenceDiagram
   R-->>R: Store, emit PolicySet
   S->>R: policyOf(connectedWallet, evmWallet)
   R-->>S: policy, updatedAt
+  Note over S: A record, or a policy saved earlier on the server, passes the chat's policy check
 ```
 
 A policy is stored under **(connected wallet, True Markets EVM wallet)**. The contract only keeps it: the app reads it and enforces it, and the contract cannot restrict orders itself.
@@ -172,7 +174,7 @@ The script refuses chains other than Base mainnet (8453) and local Anvil (31337)
 ## Security and privacy
 
 - **The deployer key is stored in plain text** in `contracts/.env`. Git ignores the file, but anyone or any program that can read it can spend the account's funds. Use a dedicated key with only a little ETH, never the owner's or attestor's, and delete the value after deploying. A variable of the same name already set in your shell takes precedence over `.env`.
-- **The record is public and permanent.** It ties the user's address to their True Markets wallets, and therefore to their deposits and trades on-chain. `unlink()` clears the current state but not past events or calldata. The app says so before creating a wallet, and the user can reject the transaction.
+- **The record is public and permanent.** It ties the user's address to their True Markets wallets, and therefore to their deposits and trades on-chain. `unlink()` clears the current state but not past events or calldata. The app says so before creating a wallet, and the user can reject the transaction, but then cannot trade in the app.
 - **Policies are public too**, including limits and ticker lists. Every earlier version stays in past calldata. The Policy page says so before saving.
 - **A policy is only as binding as the app.** Anyone holding the signer key and API key can trade without reading it.
 - **Trust.** The contract proves the connected wallet's consent; that the True Markets wallets are really theirs rests on the attestor. Whoever holds the attestor key can approve false links for their own transactions, including claiming someone else's True Markets wallet. If it leaks, call `setAttestor` and `revoke` the bad links.

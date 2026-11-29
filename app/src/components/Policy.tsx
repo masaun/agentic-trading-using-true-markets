@@ -180,8 +180,8 @@ export default function Policy({ account }: { account: Account | null }) {
   const onBase = !!view.onchain;
   const set = (patch: Partial<Form>) => { setForm({ ...form, ...patch }); setMessage(""); setError(""); };
   const dirty = fingerprint(form) !== fingerprint(toForm(view.policy, view.chains));
-  // An unrecorded policy can be saved to Base as it is.
-  const canSave = !saving && (onBase ? view.onchain!.linked && (dirty || view.source !== "base") : dirty);
+  // An unrecorded policy can be saved to Base as it is, and the defaults on the server: the chat needs a saved one.
+  const canSave = !saving && (onBase ? view.onchain!.linked && (dirty || view.source !== "base") : dirty || view.source === "default");
 
   /** The connected wallet records the policy; it is then read back from the contract. */
   async function saveToBase(body: ReturnType<typeof toBody>) {
@@ -240,6 +240,8 @@ export default function Policy({ account }: { account: Account | null }) {
         </div>
         {!view.policy.enabled && <span className="pill warn">Agent trading paused</span>}
       </div>
+
+      {view.source === "default" && <p className="note pl-warn">The chat is locked until you save a policy. The default settings below can be saved as they are.</p>}
 
       <Storage view={view} />
 

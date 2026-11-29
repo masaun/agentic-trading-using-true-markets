@@ -31,6 +31,10 @@ There are no swaps: every order trades one asset against dollars. `SKILL.md` tel
 
 These are instructions to the model, not checks in the CLI. The offline parser does not apply them: see [Swaps](../../../../../README.md#swaps).
 
+## Wallet link
+
+With the wallet registry on, `trade` and `confirm` / **Sign** refuse an account whose [wallet link](../../../../../README.md#wallet-link-on-base) is not recorded on Base, or cannot be read. A refusal ends trading for that run. The other commands and `confirm --cancel` do not check it. Details: [Where the link is checked](../../../../../README.md#where-the-link-is-checked).
+
 ## Trading policy
 
 Each user's rules from the **Policy** page apply to every command that trades. They are read from the wallet registry on Base when one is deployed, otherwise from the server's user store.
