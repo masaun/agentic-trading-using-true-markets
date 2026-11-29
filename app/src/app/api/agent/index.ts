@@ -8,7 +8,9 @@ import type { AgentEvent } from "./types";
 type Emit = (e: AgentEvent) => void;
 
 const MAX_TURNS = 6;
-const LLM_LABEL = "Understanding your request with NEAR AI (confidential inference)";
+const LLM_NAME = "Trading Agent using NEAR AI (confidential inference)";
+const LLM_LABEL = `Understanding your request with ${LLM_NAME}`;
+const REVIEW_LABEL = `Reviewing the result with ${LLM_NAME}`;
 const QUOTE_READY = "Here is your quote. Review it and click Sign to execute, or Cancel.";
 
 /** `trade` stopped to ask the user for a chain or an exact symbol. Only the user can answer, so the run ends there. */
@@ -58,7 +60,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     { role: "user", content: prompt },
   ];
   for (let turn = 0; turn < MAX_TURNS; turn++) {
-    step(`llm${turn}`, turn ? "Reviewing the result with NEAR AI" : LLM_LABEL, "running");
+    step(`llm${turn}`, turn ? REVIEW_LABEL : LLM_LABEL, "running");
     let content: string;
     try {
       content = await nearChat(messages);
@@ -67,7 +69,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
       return emit({ type: "reply", text: "I couldn't process that request. Please try again." });
     }
     const t = parseTurn(content);
-    step(`llm${turn}`, turn ? "Reviewing the result with NEAR AI" : LLM_LABEL, "done");
+    step(`llm${turn}`, turn ? REVIEW_LABEL : LLM_LABEL, "done");
     if ("reply" in t) {
       // A successful trade already rendered a result table; keep the text short there.
       return emit({ type: "reply", text: t.reply });
