@@ -12,10 +12,8 @@ import { sendCall, waitForReceipt, walletError } from "./wallet/evm";
 import "./Policy.css";
 
 const SIDE_OPTIONS: { id: Side; label: string }[] = [{ id: "buy", label: "Buy" }, { id: "sell", label: "Sell" }];
-const CLASS_OPTIONS: { id: AssetClass; label: string }[] = [
-  { id: "stock", label: "Stocks (including ETFs)" },
-  { id: "crypto", label: "Crypto" },
-];
+/** Crypto is not offered, so a policy saved here does not allow it. */
+const CLASS_OPTIONS: { id: AssetClass; label: string }[] = [{ id: "stock", label: "Stocks (including ETFs)" }];
 
 /** The policy as the form holds it: text fields stay text until saved. */
 interface Form {
@@ -33,9 +31,9 @@ interface Form {
 
 const text = (n: number | null) => (n === null ? "" : String(n));
 
-/** Chains an older policy named that can no longer be selected are left out. */
+/** Asset classes and chains a policy names that cannot be selected here are left out. */
 const toForm = (p: TradingPolicy, chains: PolicyView["chains"]): Form => ({
-  enabled: p.enabled, sides: p.sides, assetClasses: p.assetClasses,
+  enabled: p.enabled, sides: p.sides, assetClasses: p.assetClasses.filter((id) => CLASS_OPTIONS.some((o) => o.id === id)),
   anyChain: p.chains === null, chains: (p.chains ?? []).filter((id) => chains.some((c) => c.id === id)),
   allowed: p.allowedSymbols.join(", "), blocked: p.blockedSymbols.join(", "),
   maxOrderUsd: text(p.maxOrderUsd), dailyUsd: text(p.dailyUsd), dailyOrders: text(p.dailyOrders),

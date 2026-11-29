@@ -180,7 +180,7 @@ Use the listed symbol. On 2026-11-27 `TSLA` alone was the Robinhood Chain listin
 | Max per 24 hours (USD) | Total value of orders in your True Markets history | No limit |
 | Max orders per 24 hours | 1 to 100 | No limit |
 | Sides | Buy, Sell | Both |
-| Asset classes | Stocks (ETFs included), Crypto | Both |
+| Asset classes | Stocks (ETFs included). The page does not offer Crypto, so a policy saved there does not allow it | Stocks |
 | Allowed tickers | Up to 50. `AAPL` also covers `AAPLC`, `AAPLX`, `AAPLON` | Any |
 | Blocked tickers | Up to 50; wins over the allowed list | None |
 | Chains | Any, or a selection of Solana, Base, Robinhood, Hypercore Spot | Any |

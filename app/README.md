@@ -342,7 +342,7 @@ flowchart TD
 | Max per 24 hours (USD) | `dailyUsd` | $0.01 to $1,000,000,000, 2 decimals, or empty | Empty | Used amount + this order |
 | Max orders per 24 hours | `dailyOrders` | 1 to 100, or empty | Empty | Orders already counted |
 | Sides | `sides` | `buy`, `sell` (at least one) | Both | The order's side |
-| Asset classes | `assetClasses` | `stock`, `crypto` (at least one) | Both | The listing's `asset_class` |
+| Asset classes | `assetClasses` | `stock`, `crypto` (at least one). The Policy page offers `stock` only | Both; `stock` once saved on the Policy page | The listing's `asset_class` |
 | Allowed tickers | `allowedSymbols` | Up to 50 | Empty (any) | The listing symbol or its underlying (`AAPL` covers `AAPLC`) |
 | Blocked tickers | `blockedSymbols` | Up to 50 | Empty | Same; wins over the allowed list |
 | Chains | `chains` | `null` (any), or at least one of `solana`, `base`, `robinhood`, `hypercore-spot` | Any | The listing's chain |
