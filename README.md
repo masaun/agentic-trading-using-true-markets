@@ -71,6 +71,14 @@ flowchart LR
 | Wallet sign-in | Sign-In with Ethereum for a trusted origin, with the challenge and the session in signed cookies. See [app/README.md](app/README.md#sign-in) |
 | Wallet registry (Base mainnet) | [Solidity contract](contracts/README.md) that records which True Markets wallets belong to a connected wallet, and that wallet's trading policy. The server prepares the calls; the connected wallet sends them |
 
+## Deployed contract
+
+| Contract | Network | Chain ID | Address (BaseScan) |
+| --- | --- | --- | --- |
+| [`TrueMarketsWalletRegistry`](contracts/README.md) | Base mainnet | 8453 | [`0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083`](https://basescan.org/address/0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083#code) |
+
+The app uses it once `WALLET_REGISTRY_ADDRESS` is set to this address; new wallet links also need the attestor key ([setup](contracts/README.md#deploy-to-base-mainnet), step 5).
+
 ## Storage
 
 The server keeps its data in [Supabase](https://supabase.com) PostgreSQL, so it runs on hosts without a writable disk, such as Vercel. It replaces the earlier `app/.data/` files.
@@ -198,7 +206,7 @@ The defaults add no restriction beyond the app's built-in checks. True Markets h
 
 1. **Connect Wallet** lists the browser wallets that announce themselves through [EIP-6963](https://eips.ethereum.org/EIPS/eip-6963). The chosen wallet signs a [Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361) message; no transaction is sent.
 2. **Create True Markets wallet** creates a Gateway user with a Solana and an EVM wallet, linked to that address.
-3. **Link on Base.** The connected wallet is then asked to confirm one Base mainnet transaction that records the link in the [wallet registry](contracts/README.md) and pays its fee in ETH. The record is public and permanent. Rejecting it keeps the account; **Link on Base** in the account menu or on the Policy page does it later. A [trading policy](#trading-policy) can be saved on Base only for a linked wallet. This step is off until the contract is deployed and configured.
+3. **Link on Base.** The connected wallet is then asked to confirm one Base mainnet transaction that records the link in the [wallet registry](contracts/README.md) and pays its fee in ETH. The record is public and permanent. Rejecting it keeps the account; **Link on Base** in the account menu or on the Policy page does it later. A [trading policy](#trading-policy) can be saved on Base only for a linked wallet. This step is off until the app is configured with the [deployed contract](#deployed-contract).
 4. **Deposit funds** sends a stablecoin or native ETH from the browser wallet to the True Markets EVM wallet. **Withdraw** sends a balance back to the browser wallet, after a review step.
 
 See [app/README.md](app/README.md#wallet-sign-in-deposits-and-withdrawals) for details and limits.
@@ -308,4 +316,4 @@ cd app && cp .env.example .env.local && npm install
 npm run db:setup && npm run dev
 ```
 
-Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (an organization API key from the True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. The key file's `private_key` object can be pasted into `TM_API_PRIVATE_KEY` as it is, in single quotes ([API key setup](app/README.md#api-key-setup)). To store policies on Base, [deploy the registry](contracts/README.md#deploy-to-base-mainnet) and set its address. See [app/README.md](app/README.md) for configuration and security notes.
+Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (an organization API key from the True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. The key file's `private_key` object can be pasted into `TM_API_PRIVATE_KEY` as it is, in single quotes ([API key setup](app/README.md#api-key-setup)). To store policies on Base, set the [deployed registry's address](#deployed-contract), or [deploy your own](contracts/README.md#deploy-to-base-mainnet). See [app/README.md](app/README.md) for configuration and security notes.

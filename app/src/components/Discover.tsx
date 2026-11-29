@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import AssetLabels from "./AssetLabels";
 import AssetLogo from "./AssetLogo";
 import type { Market } from "@/app/api/truemarkets/markets";
 import "./Discover.css";
@@ -170,7 +171,7 @@ export default function Discover({ onSelect }: { onSelect: (symbol: string) => v
                       <button className="market-open" title={`Trade ${m.symbol}`}>
                         <AssetLogo symbol={m.symbol} icon={m.icon} size={32} />
                         <span className="asset-id">
-                          <b>{m.symbol}</b>
+                          <span><b>{m.symbol}</b>{" "}<AssetLabels stock={m} /></span>
                           <span className="asset-sub">{m.name}</span>
                         </span>
                       </button>
