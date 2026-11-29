@@ -355,3 +355,8 @@ npm run db:setup && npm run dev
 ```
 
 Set `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY` (an organization API key from the True Markets dashboard) before trading, and `NEAR_AI_API_KEY` for the LLM. The key file's `private_key` object can be pasted into `TM_API_PRIVATE_KEY` as it is, in single quotes ([API key setup](app/README.md#api-key-setup)). To store policies on Base, set the [deployed registry's address](#deployed-contract), or [deploy your own](contracts/README.md#deploy-to-base-mainnet). See [app/README.md](app/README.md) for configuration and security notes.
+
+# DEMO Video
+
+- https://youtu.be/ZQokK7X_bIQ
+
