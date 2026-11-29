@@ -14,7 +14,7 @@ Because every path ends in [commands.ts](commands.ts), guardrails (the [wallet l
 | --- | --- |
 | [commands.ts](commands.ts) | Command definitions (`trade`, `confirm`, `balances`, `account`, `policy`, `assets`, `price`, `orders`, `order`, `skill`), help text |
 | [parse.ts](parse.ts) | Tokenizer (rejects shell metacharacters) and flag parser |
-| [index.ts](index.ts) | `execute()` — never throws, returns `{ ok, text, data }` |
+| [index.ts](index.ts) | `execute()`: never throws, returns `{ ok, text, data }`; handles `help` |
 | [tmcli.mjs](tmcli.mjs) | Zero-dependency Node client; takes the session cookie from `TMCLI_COOKIE` and stores nothing |
 
 ## Use
@@ -34,9 +34,9 @@ npm run cli -- confirm <quote-id>                       # you sign + settle (or 
 npm run cli -- orders --limit 5                         # status and explorer links
 ```
 
-`--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise.
+`--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise. The server defaults to `http://localhost:3000` (change it with `--url` or `TMCLI_URL`); `config` shows the URL and whether a cookie is set, and `help [command]` lists usage.
 
-Without `--chain`, the terminal and HTTP callers use the first listing the policy allows. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../README.md#chain-selection)).
+Without `--chain`, the terminal and HTTP callers use the first listing the policy allows. Test networks are refused. Only the in-app chat stops to ask which chain, and it takes the chain from the user's words rather than from the LLM's `--chain` (see [Chain selection](../../../../../../../README.md#chain-selection)).
 
 ## True Markets APIs behind each command
 
@@ -51,8 +51,8 @@ Without `--chain`, the terminal and HTTP callers use the first listing the polic
 | `price` | `GET /v1/defi/market/prices/candles` |
 | `orders` | `GET /v1/gateway/orders/{id}` for recent orders that have not settled |
 | `order` | `GET /v1/gateway/orders/{id}` |
-| `account` | None (read from the server's user store) |
-| `policy` | `GET /v1/gateway/orders` for the usage; the policy itself comes from Base or the user store |
+| `account` | None (read from the database) |
+| `policy` | `GET /v1/gateway/orders` for the usage; the policy itself comes from Base or the database |
 | `skill` | None (reads the skill's Markdown files) |
 
 Calls that need credentials use an org token, and per-user calls, quotes included, add `TM-On-Behalf-Of` ([which calls name the user](../../../../../../../README.md#which-calls-name-the-user)). See [How True Markets is used](../../../../../../../README.md#how-true-markets-is-used) for authentication and signing.
