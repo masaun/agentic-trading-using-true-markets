@@ -4,7 +4,7 @@ import { saveTradingPolicy, type StoredUser } from "@/app/api/truemarkets/store"
 import { currentUser, sameOrigin } from "../../session";
 import { policyRegistry, setPolicyCall } from "./onchain";
 import { PolicyInputError, parsePolicy } from "./policy";
-import { policyView, readableError } from "./source";
+import { loadPolicy, policyView, readableError } from "./source";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,11 +13,15 @@ const signedOut = () => NextResponse.json({ error: "Connect your wallet and crea
 const failed = (error: string, status: number) => NextResponse.json({ error }, { status });
 const onFailure = (e: unknown) => failed(readableError(e), e instanceof PolicyInputError ? 400 : e instanceof RegistryError ? 409 : 502);
 
-/** The signed-in user's trading policy, where it is stored and the last 24 hours' use of it. */
-export async function GET() {
+/**
+ * The signed-in user's trading policy, where it is stored and the last 24 hours' use of it. With `?only=source`, just
+ * where it is stored ("default": none saved), without reading the order history: what the chat asks before it opens.
+ */
+export async function GET(req: Request) {
   const user = await currentUser();
   if (!user) return signedOut();
   try {
+    if (new URL(req.url).searchParams.get("only") === "source") return NextResponse.json({ source: (await loadPolicy(user)).source });
     return NextResponse.json(await policyView(user));
   } catch (e) {
     return onFailure(e);

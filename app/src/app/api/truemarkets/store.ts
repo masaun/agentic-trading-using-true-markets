@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { TradingPolicy } from "@/app/api/policy/policy";
+import { registryAddress } from "@/app/api/registry/registry";
 import type { TxLink } from "@/components/types";
 import { query, StoreError } from "./db";
 import { context, decrypt, encrypt } from "./secrets";
@@ -91,9 +92,10 @@ export async function getUserByWallet(address: string): Promise<StoredUser | und
 export async function saveUser(u: StoredUser) {
   const signer = encrypt(u.signer, context.signer(u.externalWallet, u.userId));
   await query((sql) => sql`
-    insert into tm_app.users (wallet_address, user_id, external_ref_id, username, external_wallet, wallets, signer, created_at)
+    insert into tm_app.users (wallet_address, user_id, external_ref_id, username, external_wallet, wallets, signer, created_at,
+                              true_markets_wallet_registry_contract_address)
     values (${u.externalWallet.toLowerCase()}, ${u.userId}, ${u.externalRefId}, ${u.username}, ${u.externalWallet},
-            ${sql.json(u.wallets as any)}, ${signer}, ${u.createdAt})
+            ${sql.json(u.wallets as any)}, ${signer}, ${u.createdAt}, ${registryAddress()})
     on conflict (wallet_address) do nothing`);
 }
 
@@ -101,11 +103,11 @@ export async function saveTradingPolicy(userId: string, policy: TradingPolicy) {
   await query((sql) => sql`update tm_app.users set policy = ${sql.json(policy as any)} where user_id = ${userId}`);
 }
 
-/** Adds an order to the history, or replaces the stored one with the same id. */
+/** Adds an order to the history, or replaces the stored record with the same id, keeping its first registry address. */
 export async function saveOrder(userId: string, rec: OrderRecord) {
   await query((sql) => sql`
-    insert into tm_app.orders (user_id, order_id, record)
-    values (${userId}, ${rec.orderId}, ${sql.json(rec as any)})
+    insert into tm_app.orders (user_id, order_id, record, true_markets_wallet_registry_contract_address)
+    values (${userId}, ${rec.orderId}, ${sql.json(rec as any)}, ${registryAddress()})
     on conflict (user_id, order_id) do update set record = excluded.record`);
 }
 
@@ -125,7 +127,8 @@ export async function getPendingSigner(externalRefId: string): Promise<SignerKey
 export async function reservePendingSigner(externalRefId: string, signer: SignerKeypair): Promise<SignerKeypair> {
   const sealed = encrypt(signer, context.pendingSigner(externalRefId));
   await query((sql) => sql`
-    insert into tm_app.pending_signers (external_ref_id, signer) values (${externalRefId}, ${sealed})
+    insert into tm_app.pending_signers (external_ref_id, signer, true_markets_wallet_registry_contract_address)
+    values (${externalRefId}, ${sealed}, ${registryAddress()})
     on conflict (external_ref_id) do nothing`);
   const reserved = await getPendingSigner(externalRefId);
   if (!reserved) throw new StoreError("The signer key could not be saved. Try again.");
@@ -145,9 +148,10 @@ export async function putPendingItem(kind: PendingKind, id: string, userId: stri
   const sealed = encrypt(data, context.pendingItem(kind, id, userId));
   await query((sql) => sql`delete from tm_app.pending_items where kind = ${kind} and expires_at < ${new Date()}`);
   await query((sql) => sql`
-    insert into tm_app.pending_items (kind, id, user_id, data, expires_at)
-    values (${kind}, ${id}, ${userId}, ${sealed}, ${new Date(expiresAt)})
-    on conflict (kind, id) do update set user_id = excluded.user_id, data = excluded.data, expires_at = excluded.expires_at`);
+    insert into tm_app.pending_items (kind, id, user_id, data, expires_at, true_markets_wallet_registry_contract_address)
+    values (${kind}, ${id}, ${userId}, ${sealed}, ${new Date(expiresAt)}, ${registryAddress()})
+    on conflict (kind, id) do update set user_id = excluded.user_id, data = excluded.data, expires_at = excluded.expires_at,
+      true_markets_wallet_registry_contract_address = excluded.true_markets_wallet_registry_contract_address`);
 }
 
 /**
@@ -176,9 +180,11 @@ export interface Lock {
 export async function withLock<T>(key: string, fn: (lock: Lock) => Promise<T>): Promise<T> {
   const owner = randomUUID();
   const acquire = () => query((sql) => sql`
-    insert into tm_app.locks as l (key, owner, expires_at)
-    values (${key}, ${owner}, now() + make_interval(secs => ${LEASE_SECONDS}))
-    on conflict (key) do update set owner = excluded.owner, expires_at = excluded.expires_at where l.expires_at < now()
+    insert into tm_app.locks as l (key, owner, expires_at, true_markets_wallet_registry_contract_address)
+    values (${key}, ${owner}, now() + make_interval(secs => ${LEASE_SECONDS}), ${registryAddress()})
+    on conflict (key) do update set owner = excluded.owner, expires_at = excluded.expires_at,
+      true_markets_wallet_registry_contract_address = excluded.true_markets_wallet_registry_contract_address
+      where l.expires_at < now()
     returning key`);
   const renew = () => query((sql) => sql`
     update tm_app.locks set expires_at = now() + make_interval(secs => ${LEASE_SECONDS})

@@ -3,7 +3,6 @@
  * wallet. The server only reads the chain and prepares the call; the connected wallet sends it and pays the fee.
  */
 import { encodeFunctionData, getAddress, hexToString, isAddress, parseAbi, stringToHex, type Address, type Hex } from "viem";
-import { base } from "viem/chains";
 import { evmChain } from "../truemarkets/chains";
 import type { StoredUser } from "../truemarkets/store";
 import { RegistryError, baseClient, registryDeployed, tradingWallets } from "../registry/registry";
@@ -28,19 +27,11 @@ export interface Registry {
 /** The registry that holds policies, or why there is none (then the server's database holds them). */
 export type RegistryState = { registry: Registry } | { registry?: undefined; note?: string };
 
-let checkedRpc: string | undefined;
-
 /** Throws when Base cannot be read: whether a policy exists is then unknown, so nothing may be assumed. */
 export async function policyRegistry(): Promise<RegistryState> {
   const address = process.env.WALLET_REGISTRY_ADDRESS?.trim();
   if (!address) return {};
   if (!isAddress(address)) throw new RegistryError("WALLET_REGISTRY_ADDRESS is not a valid address.");
-  // On another network the contract would look absent, and stored policies would be silently ignored.
-  const rpc = process.env.BASE_RPC_URL ?? "";
-  if (checkedRpc !== rpc) {
-    if ((await baseClient().getChainId()) !== base.id) throw new RegistryError("BASE_RPC_URL is not a Base mainnet endpoint.");
-    checkedRpc = rpc;
-  }
   if (!(await registryDeployed(getAddress(address)))) {
     return { note: "WALLET_REGISTRY_ADDRESS has no contract on Base, so the policy is kept on this server only." };
   }

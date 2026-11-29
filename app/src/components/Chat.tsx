@@ -1,20 +1,51 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentEvent, ChainOption, StepEvent, TradeQuote, TradeResult } from "@/app/api/agent/types";
+import type { LoadedPolicy } from "@/app/api/policy/source";
 import ResultTable from "./ResultTable";
 import type { Account } from "./types";
+import RegistryLink from "./wallet/RegistryLink";
+import { api, useWallet } from "./wallet/WalletContext";
 
 interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; chains?: ChainOption[]; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
 const EXAMPLES = ["Buy $50 of SPY", "Buy 2 shares of NVDA", "Sell $25 of TSLA"];
 
-export default function Chat({ account, walletConnected, onSymbol }: { account: Account | null; walletConnected: boolean; onSymbol: (s: string) => void }) {
+export default function Chat({ account, walletConnected, onSymbol, onPolicy }: {
+  account: Account | null; walletConnected: boolean; onSymbol: (s: string) => void; onPolicy: () => void;
+}) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
   useEffect(() => { end.current?.scrollIntoView({ behavior: "smooth" }); }, [turns]);
+
+  const { registry } = useWallet();
+  const { refresh } = registry;
+  const userId = account?.userId;
+  // Asked again each time the chat opens, so a link removed since the last answer is noticed.
+  useEffect(() => { if (userId) refresh(userId); }, [userId, refresh]);
+  const link = userId ? registry.states[userId] : undefined;
+  const status = link?.info?.status;
+  /** Open only once the link is recorded on Base, or no registry applies. An unknown status counts as not linked. */
+  const needsLink = !!account && status !== "linked" && status !== "off";
+
+  /** Where the policy in force comes from ("default": the user saved none), or why that is unknown. */
+  const [policy, setPolicy] = useState<{ source?: LoadedPolicy["source"]; error?: string }>({});
+  const checkPolicy = useCallback(async () => {
+    setPolicy({});
+    try {
+      setPolicy({ source: (await api<Pick<LoadedPolicy, "source">>("/api/policy?only=source")).source });
+    } catch (e) {
+      setPolicy({ error: (e as Error).message });
+    }
+  }, []);
+  // The link comes first, because a policy is saved on Base only for a linked wallet.
+  useEffect(() => { if (userId && !needsLink) checkPolicy(); }, [userId, needsLink, checkPolicy]);
+  /** Open only once the user has saved a policy. An unknown answer counts as none saved. */
+  const needsPolicy = !!account && !needsLink && (!policy.source || policy.source === "default");
+  const canPrompt = !!account && !needsLink && !needsPolicy;
 
   const patch = (id: number, fn: (t: Turn) => Turn) => setTurns((ts) => ts.map((t) => (t.id === id ? fn(t) : t)));
 
@@ -44,7 +75,7 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
   }
 
   async function send(prompt: string) {
-    if (!prompt.trim() || busy) return;
+    if (!prompt.trim() || busy || !canPrompt) return;
     const id = Date.now();
     setTurns((t) => [...t, { id, prompt, steps: [], busy: true }]);
     setText(""); setBusy(true);
@@ -74,7 +105,7 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
   return (
     <>
       <div className="messages" aria-live="polite">
-        {turns.length === 0 && (
+        {turns.length === 0 && !needsLink && !needsPolicy && (
           <div className="empty">
             {account ? "Tell the agent what to trade." : walletConnected ? "Create your True Markets wallet (top right) to start trading." : "Connect your wallet (top right) to start trading."}
             <div className="chips" style={{ justifyContent: "center", marginTop: 12 }}>
@@ -124,7 +155,7 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
               {t.chains && !t.busy && i === turns.length - 1 && (
                 <div className="chips" role="group" aria-label="Choose a chain">
                   {t.chains.map((c) => (
-                    <button key={c.chain} type="button" className="chip" disabled={!account || busy} onClick={() => send(c.label)}>
+                    <button key={c.chain} type="button" className="chip" disabled={!canPrompt || busy} onClick={() => send(c.label)}>
                       {c.label}{c.chainId !== undefined && ` · ${c.chainId}`}
                     </button>
                   ))}
@@ -136,9 +167,33 @@ export default function Chat({ account, walletConnected, onSymbol }: { account: 
         ))}
         <div ref={end} />
       </div>
+      {needsLink && (
+        <div className="chat-gate">
+          <b>
+            {status ? "Link your connected wallet to your True Markets wallet to start trading."
+              : link?.error ? "Your wallet link on Base could not be checked. The chat stays locked until it can be."
+              : "Checking your wallet link on Base…"}
+          </b>
+          <RegistryLink />
+        </div>
+      )}
+      {needsPolicy && (
+        <div className="chat-gate" role="status">
+          <b>
+            {policy.source ? "Set your trading policy first: save it on the Policy page to start trading."
+              : policy.error ? "Your trading policy could not be checked. The chat stays locked until it can be."
+              : "Checking your trading policy…"}
+          </b>
+          {policy.source && <div className="note">The default settings can be saved as they are.</div>}
+          {policy.error && <div className="err">{policy.error}</div>}
+          {policy.source && <button type="button" className="btn" onClick={onPolicy}>Go to the Policy page</button>}
+          {/* A policy saved elsewhere, or confirmed late on Base, is noticed only by asking again. */}
+          {(policy.source || policy.error) && <button type="button" className="link" onClick={checkPolicy}>{policy.error ? "Retry" : "Check again"}</button>}
+        </div>
+      )}
       <form className="composer" onSubmit={(e) => { e.preventDefault(); send(text); }}>
-        <input className="input" value={text} onChange={(e) => setText(e.target.value)} disabled={!account || busy} placeholder={account ? "e.g. Buy $50 of SPY" : walletConnected ? "Create your True Markets wallet first" : "Connect a wallet first"} maxLength={500} />
-        <button className="btn" disabled={!account || busy || !text.trim()}>Send</button>
+        <input className="input" value={text} onChange={(e) => setText(e.target.value)} disabled={!canPrompt || busy} placeholder={needsLink ? "Link your wallet on Base first" : needsPolicy ? "Set a trading policy first" : account ? "e.g. Buy $50 of SPY" : walletConnected ? "Create your True Markets wallet first" : "Connect a wallet first"} maxLength={500} />
+        <button className="btn" disabled={!canPrompt || busy || !text.trim()}>Send</button>
       </form>
     </>
   );

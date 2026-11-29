@@ -8,7 +8,7 @@ One command registry, three callers:
 | `tmcli` terminal / external agents | `tmcli.mjs` → `POST /api/agent/agent-skills` → `execute(argv, ctx)` |
 | Anyone with a session cookie | `curl -b … -d '{"command":"price AAPL"}' …/api/agent/agent-skills` |
 
-Because every path ends in [commands.ts](commands.ts), guardrails (the user's [trading policy](../../../../../../../README.md#trading-policy), `MAX_ORDER_USD`, one trade per request, input validation) apply identically.
+Because every path ends in [commands.ts](commands.ts), guardrails (the [wallet link on Base](../../../../../../../README.md#where-the-link-is-checked), the user's [trading policy](../../../../../../../README.md#trading-policy), `MAX_ORDER_USD`, one trade per request, input validation) apply identically.
 
 | File | Role |
 | --- | --- |
@@ -19,7 +19,7 @@ Because every path ends in [commands.ts](commands.ts), guardrails (the user's [t
 
 ## Use
 
-Every confirmed order spends real funds on mainnet. The CLI acts as the wallet signed in to the web app: copy that browser's session cookie.
+Every confirmed order spends real funds on mainnet. The CLI acts as the wallet signed in to the web app: copy that browser's session cookie. With the wallet registry on, `trade` and `confirm` also need that wallet to be linked on Base (**Link on Base** in the web app).
 
 ```bash
 npm run dev                       # in app
@@ -44,7 +44,7 @@ Without `--chain`, the terminal and HTTP callers use the first listing the polic
 
 | Command | True Markets calls |
 | --- | --- |
-| `trade` | `GET /v1/gateway/assets`; `POST /v1/gateway/quotes` for a share buy or any sell; then `POST /v1/gateway/orders` (`venue: "defi"`) for the quote (`--dry-run` stops before it). With a 24-hour limit, also `GET /v1/gateway/orders` |
+| `trade` | `GET /v1/gateway/assets`; `POST /v1/gateway/quotes` for a share buy or any sell; then `POST /v1/gateway/orders` (`venue: "defi"`) for the quote (`--dry-run` stops before it). With a 24-hour limit, also `GET /v1/gateway/orders`. An unlinked wallet is refused before any call |
 | `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found; first `GET /v1/gateway/orders` if the policy has a 24-hour limit (`--cancel` calls none) |
 | `balances` | `GET /v1/gateway/balances` |
 | `assets` | `GET /v1/gateway/assets` (on-chain spot listings only are shown) |

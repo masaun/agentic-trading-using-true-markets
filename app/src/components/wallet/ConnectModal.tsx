@@ -75,7 +75,7 @@ export default function ConnectModal({ onClose }: { onClose: () => void }) {
         </div>
         {recorded && (
           <div className="note">
-            Your wallet then asks you to confirm one transaction on Base (network fee in ETH). It publicly links this address to the new wallets, and that history cannot be erased. You can reject it and link later.
+            Your wallet then asks you to confirm one transaction on Base (network fee in ETH). It publicly links this address to the new wallets, and that history cannot be erased. You can reject it and link later, but you cannot trade here until you do.
           </div>
         )}
         {!configured && <div className="err">The server has no True Markets credentials, so wallets cannot be created yet.</div>}

@@ -44,7 +44,7 @@ export default function Home() {
               </div>
             </section>
             <section className="chat-pane">
-              <Chat key={account?.userId ?? "none"} account={account} walletConnected={!!address} onSymbol={setSymbol} />
+              <Chat key={account?.userId ?? "none"} account={account} walletConnected={!!address} onSymbol={setSymbol} onPolicy={() => setView("policy")} />
             </section>
           </>
         )}

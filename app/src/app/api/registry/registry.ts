@@ -1,6 +1,7 @@
 /**
  * TrueMarketsWalletRegistry on Base mainnet (contracts/): which True Markets wallets belong to a connected wallet.
  * The server only reads the chain and signs approvals; the connected wallet sends the transaction and pays the fee.
+ * While linking is on, orders require the link (linkViolation).
  */
 import { base58 } from "@scure/base";
 import { BaseError, ContractFunctionRevertedError, createPublicClient, encodeFunctionData, getAddress, http, isAddress, parseAbi, toHex, zeroHash, type Address, type Hex } from "viem";
@@ -42,13 +43,28 @@ export function registryConfig() {
   return { address: getAddress(address), key: key as Hex };
 }
 
+/** The configured registry address, recorded on database rows. Null if unset or not an address. Base is not read. */
+export function registryAddress() {
+  const address = process.env.WALLET_REGISTRY_ADDRESS?.trim();
+  return address && isAddress(address) ? getAddress(address) : null;
+}
+
 export const baseClient = () => createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined) });
 
 /** The last address seen with code. Only a positive answer is kept, so a later deployment needs no restart. */
 let deployedAt: Address | undefined;
+/** The last RPC endpoint seen to serve Base mainnet. */
+let checkedRpc: string | undefined;
 
 /** False while nothing is deployed at the configured address, e.g. one printed by a simulation without `--broadcast`. */
 export async function registryDeployed(address: Address) {
+  // On another network the contract would look absent: stored policies and the link requirement would be silently dropped.
+  const rpc = process.env.BASE_RPC_URL ?? "";
+  if (checkedRpc !== rpc) {
+    if ((await baseClient().getChainId()) !== base.id) throw new RegistryError("BASE_RPC_URL is not a Base mainnet endpoint.");
+    checkedRpc = rpc;
+    deployedAt = undefined;
+  }
   if (deployedAt === address) return true;
   if (!(await baseClient().getCode({ address }))) {
     console.warn(`Wallet registry is off: no contract at WALLET_REGISTRY_ADDRESS ${address} on Base.`);
@@ -73,6 +89,29 @@ function solanaKey(address: string): Hex {
   return toHex(bytes);
 }
 
+/** What the registry records for `owner`, compared with the account's True Markets wallets. */
+async function linkStatus(registry: Address, owner: Address, user: StoredUser) {
+  const { evmWallet, solanaWallet } = tradingWallets(user);
+  const record = await baseClient().readContract({ address: registry, abi, functionName: "linkOf", args: [owner] });
+  if (record.linkedAt === 0n) return "unlinked";
+  const same = getAddress(record.evmWallet) === evmWallet && record.solanaWallet.toLowerCase() === solanaWallet.toLowerCase();
+  return same ? "linked" : "mismatch";
+}
+
+/**
+ * Why the account may not trade yet, or null. The link is required exactly while `/api/registry` does not answer "off":
+ * the registry is configured and deployed. Throws when that or the record cannot be read.
+ */
+export async function linkViolation(user: StoredUser): Promise<string | null> {
+  const config = registryConfig();
+  if (!config || !(await registryDeployed(config.address))) return null;
+  const status = await linkStatus(config.address, getAddress(user.externalWallet), user);
+  if (status === "linked") return null;
+  return status === "mismatch"
+    ? "Base records other True Markets wallets for your connected wallet. Call unlink() on the registry from that wallet, then link again in the app."
+    : "Your connected wallet is not linked to your True Markets wallet on Base. Use Link on Base in the web app, then try again.";
+}
+
 /**
  * Compares the registry with the account. With `prepare`, an unlinked wallet also gets the transaction to send.
  * `user` must be the account of `owner`, taken from the server's store: the wallets are never read from a request.
@@ -84,12 +123,8 @@ export async function registryInfo(config: NonNullable<ReturnType<typeof registr
   const chain = evmChain("base")!;
   const url = `${chain.explorer}/address/${config.address}#readContract`;
 
-  const record = await client.readContract({ address: config.address, abi, functionName: "linkOf", args: [owner] });
-  if (record.linkedAt !== 0n) {
-    const same = getAddress(record.evmWallet) === evmWallet && record.solanaWallet.toLowerCase() === solanaWallet.toLowerCase();
-    return { status: same ? "linked" : "mismatch", url };
-  }
-  if (!prepare) return { status: "unlinked", url };
+  const status = await linkStatus(config.address, owner, user);
+  if (status !== "unlinked" || !prepare) return { status, url };
 
   const deadline = BigInt(Math.floor(Date.now() / 1000) + TTL_SECONDS);
   const signature = await privateKeyToAccount(config.key).signTypedData({

@@ -44,8 +44,8 @@ export async function query<T>(run: (sql: ReturnType<typeof connect>) => Promise
     return await run(sql);
   } catch (e: any) {
     console.error("Database query failed:", e?.code ?? e?.name, e?.message);
-    // 3F000: no such schema. 42P01: no such table.
-    if (e?.code === "3F000" || e?.code === "42P01") throw new StoreError("The database tables are missing: run `npm run db:setup` in app/.");
+    // 3F000: no such schema. 42P01: no such table. 42703: no such column.
+    if (["3F000", "42P01", "42703"].includes(e?.code)) throw new StoreError("The database tables are missing or out of date: run `npm run db:setup` in app/.");
     throw new StoreError("The database request failed. Try again, and check SUPABASE_DATABASE_URL and the server log if it persists.");
   }
 }
