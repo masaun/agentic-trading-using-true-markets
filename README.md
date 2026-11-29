@@ -2,7 +2,7 @@
 
 ## Introduction
 
-- This is an agentic trading app on top of [True Markets Gateway API](https://docs.truemarkets.co/gateway) and AI Agent using [NEAR AI](https://docs.near.ai).
+- This is an agentic trading app on top of True Markets's APIs (incl. [Gateway API](https://docs.truemarkets.co/gateway) and [Market Data API](https://docs.truemarkets.co/market-data/overview)) and AI Agent using [NEAR AI](https://docs.near.ai).
 
 - For this agentic trading app, a dedicated AI Trading Agent has been implemented for dealing with a buy/sell order stocks and ETF based on user's prompt (in the chatbox).
 
@@ -13,7 +13,9 @@
   
    - That's why the dedicated AI Trading Agent comes in. the dedicated AI Trading Agent support a buy/sell order of stocks and ETFs, which is complex process for average users, on behalf of those users at 24/7 based on what a user prompt in the chat box.
 
-   - True Markets's Gateway API makes agentic trading smoother without frictions.
+   - True Markets's [Gateway API](https://docs.truemarkets.co/gateway/) makes agentic trading smoother via the single API without frictions.
+
+   - True Markets's [Market Data API](https://docs.truemarkets.co/market-data/overview) helps various asset class of stock & ETF token informations (e.g., Price, ticker, etc) via the single API without frictions.
 
 <br>
 
@@ -25,13 +27,7 @@
 - **Policy can be applied to the dedicated AI Trading Agent** - thanks to a feature of policy setting: 
    - User can set/configure a policy for the dedicated AI Trading Agent from the `Policy` page - so that a user can control the actions of the dedicated AI Trading Agent (e.g., spending limit for a maximum order amount, daily limit, networks to be transacted on) to reduce a risk of unexpected action of the dedicated AI Trading Agent.
 
-
-| Document | Contents |
-| --- | --- |
-| This README | What the app does and how to use it |
-| [app/README.md](app/README.md) | Developer reference: setup, storage, deployment, True Markets integration, security |
-| [contracts/README.md](contracts/README.md) | `TrueMarketsWalletRegistry`: contract, tests, deployment |
-| [agent-skills/README.md](app/src/app/api/agent/agent-skills/README.md) | The Agent Skill and the [`tmcli`](app/src/app/api/agent/agent-skills/scripts/cli/README.md) CLI |
+<br>
 
 ## How it works
 
@@ -50,7 +46,7 @@
 | Step | What happens |
 | --- | --- |
 | 1 **Read** | NEAR AI, which has read the agent skill, turns the prompt into a `tmcli trade` command |
-| 2 **Check** | Risk limits, wallet link, trading policy, catalog and chain. If the prompt names [no chain](#choosing-a-chain), the Agent asks |
+| 2 **Check** | Risk limits, wallet link, trading policy, catalog and chain. If the prompt names [no chain](#choosing-a-chain), the AI Trading Agent asks |
 | 3 **Quote** | An on-chain Gateway order, not yet executed, with **Sign** / **Cancel** |
 | 4 **Sign** | The user clicks a button. The LLM cannot |
 | 5 **Settle** | Link and policy are checked again, then the server signs and executes. A result table shows the transaction hash, linked to its block explorer |
@@ -65,45 +61,101 @@
 | --- | --- |
 | Browser (Next.js UI) | **Policy**, **Trade** (price chart, news, chat), **Discover**, **Portfolio** and **History**; wallet sign-in, total balance, deposits and withdrawals |
 | Next.js server | Route handlers, sign-in, the True Markets client and all policy checks. Writes no files: its state is in the database |
-| Internal agent | NEAR AI reads `SKILL.md` and drives the platform with `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying |
+| Internal AI Trading Agent | NEAR AI reads `SKILL.md` and drives the platform with `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) and CLI, also callable from a terminal or an external agent |
-| NEAR AI Cloud | Confidential (TEE), OpenAI-compatible inference |
-| True Markets | Accounts and wallets, assets, quotes, orders, execution, balances and market data ([details](#how-true-markets-is-used)) |
+| NEAR AI Cloud | Confidential (TEE), OpenAI-compatible inference ([details](#how-near-ai-is-used)) |
+| True Markets | Accounts and wallets, assets, quotes, orders, execution, balances and market data ([details](#how-true-marketss-api-is-used)) |
 | Wallet registry (Base) | [Solidity contract](contracts/README.md) recording a connected wallet's True Markets wallets and trading policy |
 | Supabase PostgreSQL | Accounts, encrypted signer keys, orders, pending quotes and locks ([details](app/README.md#storage)) |
 | Public data sources | Yahoo Finance RSS (news), Wikipedia and Wikidata (company details), image hosts named in the catalog (logos) |
 
 ## Deployed contract
 
-| Contract | Network | Chain ID | Address (BaseScan) |
-| --- | --- | --- | --- |
-| [`TrueMarketsWalletRegistry`](contracts/README.md) | Base mainnet | 8453 | [`0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083`](https://basescan.org/address/0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083#code) |
+| Contract | Purpose | Network | Chain ID | Address (BaseScan) |
+| --- | --- | --- | --- | --- |
+| [`TrueMarketsWalletRegistry`](contracts/README.md) | Records which True Markets wallets belong to a connected wallet, and the [trading policy](#trading-policy) that wallet sets for them. It holds no funds | Base mainnet | 8453 | [`0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083`](https://basescan.org/address/0x8bbf5d5bD4E0AFEC1dDf8F5e6b4146E0Ff196083#code) |
 
 The app uses it once `WALLET_REGISTRY_ADDRESS` is set to this address; new wallet links also need the attestor key ([setup](contracts/README.md#deploy-to-base-mainnet), step 5).
 
-## How True Markets is used
+## How True Markets's API is used
 
-True Markets is the trading and market-data platform behind the app. Every True Markets call that needs credentials is made by the Next.js server, so the LLM never receives API credentials or signer keys.
+True Markets is the trading and market-data platform behind the app ([official docs](https://docs.truemarkets.co)). Every True Markets call that needs credentials is made by the Next.js server, so the LLM never receives API credentials or signer keys.
 
-| App feature | True Markets API |
-| --- | --- |
-| API sign-in with the organization key | Auth |
-| **Create True Markets wallet** | Account |
-| Asset list, logos, token supply, deposit assets | Gateway (public) |
-| Order sizing, quote, sign and settle | Gateway: quotes, orders, execute, transactions |
-| **Withdraw** | Gateway: transfers |
-| Balances, portfolio, order history, 24-hour policy usage | Gateway |
-| Price chart, ticker tape, asset picker, Discover, agent `price` command | Market Data (public) |
+**APIs used**
+
+| API | Purpose in this app | Organization API key | Reference |
+| --- | --- | --- | --- |
+| Auth | Turns the organization API key into an access token | Used to sign in | [Auth Service API](https://docs.truemarkets.co/api/auth/auth-service-api) |
+| Account | Creates a True Markets user, with its wallets, for each connected wallet | Needed | [Account API](https://docs.truemarkets.co/api/account/true-markets-account-api) |
+| Gateway | Asset catalog, quotes, orders, withdrawals, balances and portfolio | Needed, except for the asset catalog | [Trading REST](https://docs.truemarkets.co/api/gateway/trading-rest) |
+| Market Data | Price history | Not needed | [Market Data Service API](https://docs.truemarkets.co/api/market-data/market-data-service-api) |
+
+**Endpoints and where they are applied**
+
+| API | Endpoint | Purpose | Applied in | Code |
+| --- | --- | --- | --- | --- |
+| Auth | `POST /v1/auth/api-key/token` | Exchange the signed API key for an access token | Every call that needs the key | [client.ts](app/src/app/api/truemarkets/client.ts) |
+| Account | `GET /v1/account/organizations/{org}/users` | Check whether a user already exists for the wallet | **Create True Markets wallet** | [client.ts](app/src/app/api/truemarkets/client.ts) |
+| Account | `POST /v1/account/organizations/{org}/users` | Create a user with a Solana and an EVM wallet, and register its signer public key | **Create True Markets wallet** | [client.ts](app/src/app/api/truemarkets/client.ts) |
+| Gateway | `GET /v1/gateway/assets` | List assets with their chains, names, logos, descriptions and token supply | Chat orders, `assets` command, ticker tape, **Select Asset**, news, **About** card, **Discover**, **Portfolio**, **Deposit funds** | [client.ts](app/src/app/api/truemarkets/client.ts), [catalog.ts](app/src/app/api/truemarkets/catalog.ts), [markets.ts](app/src/app/api/truemarkets/markets.ts), [funds.ts](app/src/app/api/truemarkets/funds.ts) |
+| Gateway | `POST /v1/gateway/quotes` | Convert between dollars and tokens, and value the order | Every [order](#order-sizing-and-swaps) except a buy in dollars | [commands.ts](app/src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| Gateway | `POST /v1/gateway/orders` | Create an on-chain market order and receive the payloads to sign | The quote in the chat, `trade` command | [commands.ts](app/src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| Gateway | `POST /v1/gateway/orders/{id}/execute` | Submit the signed order | **Sign** button, `confirm` command | [commands.ts](app/src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| Gateway | `GET /v1/gateway/orders/{id}` | Read an order's status and transaction hash | After **Sign**, **History**, `orders` and `order` commands | [commands.ts](app/src/app/api/agent/agent-skills/scripts/cli/commands.ts), [orders.ts](app/src/app/api/truemarkets/orders.ts) |
+| Gateway | `GET /v1/gateway/orders` | List recent orders to count 24-hour usage | **Policy** page, 24-hour limits at the quote and at **Sign** | [usage.ts](app/src/app/api/policy/usage.ts) |
+| Gateway | `GET /v1/gateway/organizations/{org}/transactions` | Find a transaction hash the order does not carry yet | After **Sign** (fallback) | [commands.ts](app/src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| Gateway | `POST /v1/gateway/transfers` | Create an unsigned send to the signed-in wallet | **Withdraw**: review step | [funds.ts](app/src/app/api/truemarkets/funds.ts) |
+| Gateway | `POST /v1/gateway/transfers/{id}/execute` | Submit the signed send | **Withdraw**: confirm step | [funds.ts](app/src/app/api/truemarkets/funds.ts) |
+| Gateway | `GET /v1/gateway/transfers/{id}` | Read the send's status | **Withdraw**: after confirming | [funds.ts](app/src/app/api/truemarkets/funds.ts) |
+| Gateway | `GET /v1/gateway/balances` | Read token balances | Total balance, account menu, **Select Asset** holdings, withdrawals, `balances` command, **Portfolio** (fallback) | [balances.ts](app/src/app/api/truemarkets/balances.ts), [funds.ts](app/src/app/api/truemarkets/funds.ts), [portfolio.ts](app/src/app/api/truemarkets/portfolio.ts), [commands.ts](app/src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| Gateway | `GET /v1/gateway/portfolio` | Read USD values and profit and loss | **Portfolio**, total balance, account menu, **Select Asset** holdings | [portfolio.ts](app/src/app/api/truemarkets/portfolio.ts), [balances.ts](app/src/app/api/truemarkets/balances.ts) |
+| Market Data | `GET /v1/defi/market/prices/candles` | Price history of one symbol | Price chart, **Portfolio** value chart, `price` command | [market.ts](app/src/app/api/truemarkets/market.ts) |
+| Market Data | `GET /v1/defi/market/prices/history/batch` | Daily closes of many symbols: price, daily change and 7-day trend | Ticker tape, **Select Asset** (including **Trending**), chart header, **Discover**, **Portfolio** (fallback) | [market.ts](app/src/app/api/truemarkets/market.ts) |
 
 Without `TM_ORGANIZATION_ID`, `TM_API_KEY_ID` and `TM_API_PRIVATE_KEY`, prices, Discover and wallet sign-in still work, the header shows **Trading unavailable**, and no account can be created. The app uses the production API; the True Markets UAT sandbox is refused. The Gateway's order and transaction responses have not been verified against live credentials.
 
-Endpoints, authentication and signing: [app/README.md](app/README.md#how-true-markets-is-used).
+Authentication, signing and the order of calls: [app/README.md](app/README.md#how-true-markets-is-used).
+
+## How NEAR AI is used
+
+[NEAR AI Cloud](https://docs.near.ai) runs the language model behind the chat on the **Trade** page. It turns what you type into [`tmcli`](app/src/app/api/agent/agent-skills/scripts/cli/README.md) commands and writes the replies. It cannot sign an order.
+
+**Purpose and where it is applied**
+
+| Purpose | Applied in | Code |
+| --- | --- | --- |
+| Understand the request: turn a chat message into a `tmcli` command | A message typed in the chat | [index.ts](app/src/app/api/agent/index.ts), [llm.ts](app/src/app/api/agent/llm.ts) (`nearChat`) |
+| Follow the app's rules: read [`SKILL.md`](app/src/app/api/agent/agent-skills/SKILL.md) and the live command list | The system prompt of every model call | [llm.ts](app/src/app/api/agent/llm.ts) (`loadSkillPrompt`) |
+| Read each command result, then run another command or reply (up to 6 turns) | Chat replies, such as prices, balances or the two orders for a [swap](#order-sizing-and-swaps) | [index.ts](app/src/app/api/agent/index.ts) |
+
+NEAR AI is not called for **Sign** / **Cancel**, for your answer to ["which chain?"](#choosing-a-chain), for commands sent from a terminal or an external agent, or by other pages. Without `NEAR_AI_API_KEY`, a local parser maps prompts to commands instead.
+
+**Connection**
+
+| Item | Value |
+| --- | --- |
+| Endpoint | `POST /chat/completions` on `NEAR_AI_BASE_URL` (default `https://cloud-api.near.ai/v1`), [OpenAI-compatible](https://docs.near.ai/cloud/guides/openai-compatibility) |
+| Authentication | `NEAR_AI_API_KEY`, held by the server only |
+| Model | `NEAR_AI_MODEL`. If unset: `zai-org/GLM-5.1-FP8`, a name NEAR AI's attestation report resolved to `z-ai/glm-5.3-flash` (listed as NEAR AI's own) on 2026-11-30. [.env.example](app/.env.example) holds a placeholder: replace it or delete the line |
+| Request settings | Temperature 0, up to 4,096 output tokens per call |
+
+**What is sent to NEAR AI**
+
+| Data | Sent |
+| --- | --- |
+| `SKILL.md` and the command list | Yes |
+| Your chat message (up to 500 characters) | Yes |
+| Results of the commands the model runs (first 4,000 characters of each) | Yes. They can include your connected wallet address, True Markets user ID and wallet addresses, balances, order history and policy |
+| True Markets API credentials, signer keys, your session cookie | No |
+| Your browser's IP address and request headers | Not forwarded: the server makes the call |
+
+**Confidentiality.** NEAR AI states that for [private inference](https://docs.near.ai/cloud/private-inference) in a Trusted Execution Environment (TEE), neither the cloud provider, the model provider nor NEAR AI can access your data. This depends on the model: [some in its catalog](https://docs.near.ai/cloud/models), such as OpenAI, Anthropic and Gemini models, run outside a TEE. This app does not [verify](https://docs.near.ai/cloud/verification) attestations or response signatures, so it relies on NEAR AI for that guarantee.
 
 ## Choosing a chain
 
 Every buy or sell in the chat runs on a mainnet chain you chose:
 
-| You type | The Agent |
+| You type | The AI Trading Agent |
 | --- | --- |
 | `Buy $50 of AAPLC on Base` or `… on chain ID 8453` | Quotes on that chain |
 | `Buy $50 of SPY` | Asks which chain, with a button for each chain that lists the ticker and that your [policy](#trading-policy) allows. Click one, or reply with a name (`Robinhood`) or chain ID (`4663`) |
@@ -127,7 +179,7 @@ The app places **on-chain spot market orders** only. The Gateway sizes a buy in 
 
 The figures are examples. Orders are sent with `venue: "defi"`: the Gateway's default, `smart`, may route an order to its exchange, which can execute it without a signature. Exchange (CeFi) listings and perpetuals are not traded.
 
-There are **no swaps**: every order trades one asset against dollars. Asked to `Swap NVDAC into TSLA`, the Agent places no trade and replies with the two orders to send:
+There are **no swaps**: every order trades one asset against dollars. Asked to `Swap NVDAC into TSLA`, the AI Trading Agent places no trade and replies with the two orders to send:
 
 | Order | Send, for example | Then |
 | --- | --- | --- |
@@ -138,7 +190,7 @@ Use the listed symbol: a plain order for `TSLA` is not redirected to `TSLAC`. Re
 
 ## Trading policy
 
-**Policy** in the left menu sets the rules the Agent must follow for your orders, in the Gateway's own terms.
+**Policy** in the left menu sets the rules the AI Trading Agent must follow for your orders, in the Gateway's own terms.
 
 | Setting | What you choose | Default |
 | --- | --- | --- |
@@ -156,7 +208,7 @@ Use the listed symbol: a plain order for `TSLA` is not redirected to `TSLAC`. Re
 | --- | --- |
 | Where it is saved | With the [registry](contracts/README.md): your connected wallet sends `setPolicy()` on Base, pays the fee, and the wallet must be linked. The record is **public and permanent**. Without it: in the app's database |
 | When it applies | At the quote and again at **Sign**, for chat, `tmcli` and HTTP alike. If Base cannot be read, orders are refused |
-| Who can change it | The Agent can read it but has no command to change it |
+| Who can change it | The AI Trading Agent can read it but has no command to change it |
 | Enforced by | This app. True Markets has no policy API in its published specs |
 
 Storage, enforcement and 24-hour counting: [app/README.md](app/README.md#trading-policy).
@@ -207,7 +259,7 @@ npm run db:setup && npm run dev      # http://localhost:3000
 | To | Set | Details |
 | --- | --- | --- |
 | Create accounts and trade | `TM_ORGANIZATION_ID`, `TM_API_KEY_ID`, `TM_API_PRIVATE_KEY` (organization API key) | [API key setup](app/README.md#api-key-setup) |
-| Use the LLM | `NEAR_AI_API_KEY` | [Run](app/README.md#run) |
+| Use the LLM | `NEAR_AI_API_KEY`, `NEAR_AI_MODEL` | [How NEAR AI is used](#how-near-ai-is-used) |
 | Link wallets and store policies on Base | `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` | [Use](#deployed-contract) or [deploy](contracts/README.md#deploy-to-base-mainnet) a registry |
 | Host the app | Project root directory `app` | [Deploy on Vercel](app/README.md#deploy-on-vercel) |
 
@@ -215,7 +267,7 @@ npm run db:setup && npm run dev      # http://localhost:3000
 
 | Path | Contents |
 | --- | --- |
-| [app/](app/) | Next.js project: UI, route handlers, internal agent, True Markets client |
+| [app/](app/) | Next.js project: UI, route handlers, internal AI Trading Agent, True Markets client |
 | [app/src/app/api/agent/agent-skills/](app/src/app/api/agent/agent-skills/) | Agent Skill (`SKILL.md`, `references/`) and the `tmcli` CLI (`scripts/cli`) |
 | [app/db/](app/db/) | Database tables (`schema.sql`), setup and migration scripts |
 | [contracts/](contracts/) | Foundry project: the registry contract, its tests and deploy script |
@@ -224,3 +276,25 @@ npm run db:setup && npm run dev      # http://localhost:3000
 ## Demo video
 
 - https://youtu.be/ZQokK7X_bIQ
+
+## Detailed docs of this project
+
+| Document | Contents |
+| --- | --- |
+| This README | What the app does and how to use it |
+| [app/README.md](app/README.md) | Developer reference: setup, storage, deployment, True Markets integration, security |
+| [contracts/README.md](contracts/README.md) | `TrueMarketsWalletRegistry`: contract, tests, deployment |
+| [agent-skills/README.md](app/src/app/api/agent/agent-skills/README.md) | The Agent Skill and the [`tmcli`](app/src/app/api/agent/agent-skills/scripts/cli/README.md) CLI |
+
+## Reference
+
+| Resource | Relevant to |
+| --- | --- |
+| [True Markets documentation](https://docs.truemarkets.co) | The trading and market-data platform behind the app |
+| [True Markets Gateway API](https://docs.truemarkets.co/gateway) | Accounts and wallets for each user, quotes, orders, balances and portfolio |
+| [NEAR AI documentation](https://docs.near.ai) | The language model behind the chat |
+| [NEAR AI private inference](https://docs.near.ai/cloud/private-inference) | Confidential inference in a Trusted Execution Environment (TEE) |
+| [Agent Skills](https://agentskills.io) | The format of the skill that teaches the AI Trading Agent how to operate the app |
+| [EIP-4361: Sign-In with Ethereum](https://eips.ethereum.org/EIPS/eip-4361) | Wallet sign-in |
+| [EIP-6963: Multi Injected Provider Discovery](https://eips.ethereum.org/EIPS/eip-6963) | Browser wallet discovery |
+| [Base documentation](https://docs.base.org) | The network of the wallet registry contract |
