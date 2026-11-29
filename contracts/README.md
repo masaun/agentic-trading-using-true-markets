@@ -28,6 +28,9 @@ sequenceDiagram
   A->>U: Confirm transaction
   U->>R: link(evmWallet, solanaWallet, deadline, signature)
   R-->>R: Verify, store, emit WalletLinked
+  A->>S: GET /api/registry (after confirmation)
+  S->>R: linkOf(owner)
+  S-->>A: linked (the server records the registry address)
   Note over A,R: Quotes, signatures and chat prompts need linkOf to show this link. The chat also needs a saved policy
 ```
 
@@ -42,19 +45,7 @@ Signed data: `LinkWallet(address connectedWallet,address evmWallet,bytes32 solan
 
 ## Trading policy
 
-```mermaid
-sequenceDiagram
-  participant U as Connected wallet
-  participant S as Next.js server
-  participant R as Registry (Base)
-  S->>U: setPolicy() call data (after a dry run)
-  U->>R: setPolicy(evmWallet, policy)
-  R-->>R: Caller linked to evmWallet? Values valid?
-  R-->>R: Store, emit PolicySet
-  S->>R: policyOf(connectedWallet, evmWallet)
-  R-->>S: policy, updatedAt
-  Note over S: A record, or a policy saved earlier on the server, passes the chat's policy check
-```
+The Policy page sends `setPolicy()` from the connected wallet, after the server validates the policy and dry-runs the call; the server then reads it back with `policyOf()`. The sequence and how the app enforces it: [app/README.md](../app/README.md#saving-and-reading).
 
 A policy is stored under **(connected wallet, True Markets EVM wallet)**. The contract only keeps it: the app reads it and enforces it, and the contract cannot restrict orders itself.
 
