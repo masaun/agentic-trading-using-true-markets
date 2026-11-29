@@ -104,11 +104,13 @@ function Storage({ view }: { view: PolicyView }) {
       </section>
     );
   }
+  // Until a policy is read from Base, the badge reports the wallet link, as the profile's "Wallet link on Base" card does.
+  const badge = source === "base" ? "Read from on-chain (Base)" : onchain.linked ? "Linked" : "Your True Markets wallet has not linked to your connected wallet yet";
   return (
     <section className="card pl-card" aria-label="Storage">
       <div className="pl-store">
         <h3>Storage</h3>
-        <span className={`badge ${source === "base" ? "ok" : "warn"}`}>{source === "base" ? "Read from on-chain (Base)" : "Not on Base yet"}</span>
+        <span className={`badge ${source === "base" || onchain.linked ? "ok" : "warn"}`}>{badge}</span>
       </div>
       <dl className="pl-wallets">
         <div><dt>Connected wallet</dt><dd className="addr" title={onchain.connectedWallet}>{short(onchain.connectedWallet)}</dd></div>
