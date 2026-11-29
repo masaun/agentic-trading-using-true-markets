@@ -4,26 +4,26 @@
 
 - This is an agentic trading app on top of [True Markets Gateway API](https://docs.truemarkets.co/gateway) and AI Agent using [NEAR AI](https://docs.near.ai).
 
-- For this agentic trading app, a dedicated Trading Agent has been implemented for dealing with a buy/sell order stocks and ETF based on user's prompt (in the chatbox).
+- For this agentic trading app, a dedicated AI Trading Agent has been implemented for dealing with a buy/sell order stocks and ETF based on user's prompt (in the chatbox).
 
-- **Reducing the complexity for average users** to execute a buy/sell order of stocks and ETFs - thanks to AI Agent and True Markets's Gateway API:
+- **Reducing the complexity for average users** to execute a buy/sell order of stocks and ETFs - thanks to the dedicated AI Trading Agent and True Markets's Gateway API:
    - This agentic trading app is particularly for average users (incl. Web2 users).  
 
    - Historically, crypto wallet based buy/sell order(transaction) process is pretty much complex for average users.
   
-   - That's why the dedicated Trading Agent comes in. the dedicated Trading Agent support a buy/sell order of stocks and ETFs, which is complex process for average users, on behalf of those users at 24/7 based on what a user prompt in the chat box.
+   - That's why the dedicated AI Trading Agent comes in. the dedicated AI Trading Agent support a buy/sell order of stocks and ETFs, which is complex process for average users, on behalf of those users at 24/7 based on what a user prompt in the chat box.
 
    - True Markets's Gateway API makes agentic trading smoother without frictions.
 
 <br>
 
 - **Keep confidentiality for user's privacy** - thanks to [NEAR AI](https://docs.near.ai):
-   - User's prompt for the dedicated Trading Agent can be sent to a LLM via Near AI **without** revealing a user's sensitive informations (e.g., user's identity relevant informations like who is prompted, where a prompt is coming from, etc)
+   - User's prompt for the dedicated AI Trading Agent can be sent to a LLM via Near AI **without** revealing a user's sensitive informations (e.g., user's identity relevant informations like who is prompted, where a prompt is coming from, etc)
    
 <br>
 
-- **Policy can be applied to the dedicated Trading Agent** - thanks to a feature of policy setting: 
-   - User can set/configure a policy for the Trading Agent from the `Policy` page - so that a user can control the actions of the dedicated Trading Agent (e.g., spending limit for a maximum order amount, daily limit, networks to be transacted on) to reduce a risk of unexpected action of the dedicated Trading Agent.
+- **Policy can be applied to the dedicated AI Trading Agent** - thanks to a feature of policy setting: 
+   - User can set/configure a policy for the dedicated AI Trading Agent from the `Policy` page - so that a user can control the actions of the dedicated AI Trading Agent (e.g., spending limit for a maximum order amount, daily limit, networks to be transacted on) to reduce a risk of unexpected action of the dedicated AI Trading Agent.
 
 
 | Document | Contents |
