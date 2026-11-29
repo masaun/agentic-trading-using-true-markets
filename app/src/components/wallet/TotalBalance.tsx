@@ -33,7 +33,7 @@ export default function TotalBalance() {
 
   return (
     <div className="topbar-balance" title={title}>
-      <span className="note">Total balance{err && balances ? " (not updated)" : ""}</span>
+      <span className="note">Total balance of your True Markets wallet{err && balances ? " (not updated)" : ""}</span>
       <b>{equityOf(rows)}</b>
     </div>
   );
