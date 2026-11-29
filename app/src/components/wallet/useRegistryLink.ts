@@ -15,6 +15,15 @@ export interface LinkState {
   tx?: { hash: Hex; url?: string; status: "waiting" | "success" | "reverted" | "pending" };
 }
 
+/** Asks the server to read a confirmed link, which records it in the database. Its node can trail the wallet's. */
+async function reportLink() {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) await new Promise((res) => setTimeout(res, 2000));
+    const info = await api<RegistryInfo>("/api/registry").catch(() => undefined);
+    if (info?.status === "linked") return;
+  }
+}
+
 /**
  * State of the on-chain wallet link, per account. It lives in the wallet provider, so a transaction in flight is
  * still tracked (and not sent twice) after the dialog that started it is closed.
@@ -53,6 +62,8 @@ export function useRegistryLink() {
       patch(userId, { busy: "Confirming on Base…", tx: { hash, url, status: "waiting" } });
       const status = await waitForReceipt(provider, chain, hash);
       patch(userId, { tx: { hash, url, status }, ...(status === "success" && { info: { status: "linked", url: info.url } }) });
+      // Not awaited: the link is on Base whether or not this succeeds.
+      if (status === "success") void reportLink();
     } catch (e) {
       patch(userId, { error: walletError(e) });
     } finally {

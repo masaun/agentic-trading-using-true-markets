@@ -99,6 +99,13 @@ export async function saveUser(u: StoredUser) {
     on conflict (wallet_address) do nothing`);
 }
 
+/** Records the registry on Base that was read to hold this account's wallet link. Writes only if the value changes. */
+export async function saveUserRegistry(userId: string, address: string) {
+  await query((sql) => sql`
+    update tm_app.users set true_markets_wallet_registry_contract_address = ${address}
+    where user_id = ${userId} and true_markets_wallet_registry_contract_address is distinct from ${address}`);
+}
+
 export async function saveTradingPolicy(userId: string, policy: TradingPolicy) {
   await query((sql) => sql`update tm_app.users set policy = ${sql.json(policy as any)} where user_id = ${userId}`);
 }

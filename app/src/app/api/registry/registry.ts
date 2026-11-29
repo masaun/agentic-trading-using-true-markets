@@ -8,7 +8,7 @@ import { BaseError, ContractFunctionRevertedError, createPublicClient, encodeFun
 import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { evmChain } from "../truemarkets/chains";
-import type { StoredUser } from "../truemarkets/store";
+import { saveUserRegistry, type StoredUser } from "../truemarkets/store";
 import type { RegistryInfo } from "@/components/types";
 
 const abi = parseAbi([
@@ -89,13 +89,20 @@ function solanaKey(address: string): Hex {
   return toHex(bytes);
 }
 
-/** What the registry records for `owner`, compared with the account's True Markets wallets. */
+/**
+ * What the registry records for `owner`, compared with the account's True Markets wallets. A matching record also puts
+ * the registry's address on the user's row: the connected wallet sends the link itself, so reading it is how the server
+ * learns of it.
+ */
 async function linkStatus(registry: Address, owner: Address, user: StoredUser) {
   const { evmWallet, solanaWallet } = tradingWallets(user);
   const record = await baseClient().readContract({ address: registry, abi, functionName: "linkOf", args: [owner] });
   if (record.linkedAt === 0n) return "unlinked";
   const same = getAddress(record.evmWallet) === evmWallet && record.solanaWallet.toLowerCase() === solanaWallet.toLowerCase();
-  return same ? "linked" : "mismatch";
+  if (!same) return "mismatch";
+  // A failed write must not hide the link or block an order: the next read tries again.
+  await saveUserRegistry(user.userId, registry).catch(() => {});
+  return "linked";
 }
 
 /**
