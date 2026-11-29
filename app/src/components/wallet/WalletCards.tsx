@@ -31,15 +31,15 @@ function Address({ address, wallet }: { address: string; wallet: string }) {
   );
 }
 
-/** One wallet: its USD value, the actions it supports and the tokens it holds. */
-function Card({ title, address, rows, loading, actions }: {
-  title: string; address?: React.ReactNode; rows: TokenBalance[] | undefined; loading: boolean; actions?: React.ReactNode;
+/** A USD value, with the actions it supports. Below it: the tokens of one wallet, or the cards passed as children. */
+function Card({ title, address, rows, loading, actions, children }: {
+  title: string; address?: React.ReactNode; rows: TokenBalance[] | undefined; loading: boolean; actions?: React.ReactNode; children?: React.ReactNode;
 }) {
   const priced = rows?.filter((b) => b.value !== undefined) ?? [];
   const unpriced = rows?.filter((b) => b.value === undefined).map((b) => b.symbol) ?? [];
   const equity = equityOf(rows);
   return (
-    <section className="wallet-card" aria-label={title}>
+    <section className={children ? "wallet-card wallet-total" : "wallet-card"} aria-label={title}>
       <div className="card-top">
         <div className="card-summary">
           <div className="card-title">{title} {address}</div>
@@ -47,7 +47,8 @@ function Card({ title, address, rows, loading, actions }: {
         </div>
         {actions && <div className="card-actions">{actions}</div>}
       </div>
-      {rows && rows.length > 0 && (
+      {children}
+      {!children && rows && rows.length > 0 && (
         <ul className="balances">
           {rows.map((b, i) => (
             <li key={`${b.symbol}@${b.chain}#${i}`}>
@@ -60,7 +61,7 @@ function Card({ title, address, rows, loading, actions }: {
           ))}
         </ul>
       )}
-      {rows && rows.length === 0 && <div className="note">No tokens yet.</div>}
+      {!children && rows && rows.length === 0 && <div className="note">No tokens yet.</div>}
       {unpriced.length > 0 && priced.length > 0 && <div className="note">Value excludes {unpriced.join(", ")}: no price.</div>}
     </section>
   );
@@ -90,24 +91,27 @@ export default function WalletCards({ wallets, onFunds }: { wallets: Account["wa
 
   return (
     <div className="wallet-cards">
-      {sorted.map((w) => {
-        const name = NAMES[w.chain_family] ?? w.chain_family;
-        return (
-          <Card
-            key={w.address}
-            title={`${name} Equity`}
-            address={<Address address={w.address} wallet={name} />}
-            rows={balances?.filter((b) => b.wallet === w.chain_family)}
-            loading={loading}
-            actions={w.chain_family === "evm" && (
-              <>
-                <button className="card-action" title="Deposit funds" aria-label="Deposit funds" onClick={() => onFunds("deposit")}><Icon name="deposit" /></button>
-                <button className="card-action" title="Withdraw" aria-label="Withdraw" onClick={() => onFunds("withdraw")}><Icon name="withdraw" /></button>
-              </>
-            )}
-          />
-        );
-      })}
+      {/* The same sum as the top bar: exchange and unrecognised venues are not True Markets wallets. */}
+      <Card title="Total balance of your True Markets wallet" rows={balances?.filter((b) => b.wallet !== "other")} loading={loading}>
+        {sorted.map((w) => {
+          const name = NAMES[w.chain_family] ?? w.chain_family;
+          return (
+            <Card
+              key={w.address}
+              title={`${name} Equity`}
+              address={<Address address={w.address} wallet={name} />}
+              rows={balances?.filter((b) => b.wallet === w.chain_family)}
+              loading={loading}
+              actions={w.chain_family === "evm" && (
+                <>
+                  <button className="card-action" title="Deposit funds" aria-label="Deposit funds" onClick={() => onFunds("deposit")}><Icon name="deposit" /></button>
+                  <button className="card-action" title="Withdraw" aria-label="Withdraw" onClick={() => onFunds("withdraw")}><Icon name="withdraw" /></button>
+                </>
+              )}
+            />
+          );
+        })}
+      </Card>
       {other.length > 0 && <Card title="Other Equity" rows={other} loading={false} />}
       {err && (
         <div role="alert">
