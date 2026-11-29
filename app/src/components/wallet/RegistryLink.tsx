@@ -34,7 +34,8 @@ export default function RegistryLink() {
         <b>Wallet link on Base</b>
         {shown && <span className={`badge ${status === "linked" ? "ok" : ""}`}>{status === "linked" ? "Linked" : status === "mismatch" ? "Different record" : "Not linked"}</span>}
       </div>
-      {status === "unlinked" && <div className="note">Records on-chain that these True Markets wallets belong to your address. The record is public; your wallet pays the network fee.</div>}
+      {status === "linked" && <div className="note">Your connected wallet is linked to your True Markets wallet.</div>}
+      {status === "unlinked" && <div className="note">Linking records on Base that your True Markets wallet belongs to your connected wallet. The record is public; your connected wallet pays the network fee.</div>}
       {status === "mismatch" && <div className="note">Base records other True Markets wallets for this address. Call <code>unlink()</code> on the registry from this wallet, then link again.</div>}
       {/* Once the record shows as linked, an earlier "not confirmed yet" no longer applies. */}
       {tx && (status !== "linked" || tx.status === "success") && (
