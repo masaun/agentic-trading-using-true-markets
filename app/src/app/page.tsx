@@ -8,6 +8,7 @@ import ConnectButton from "@/components/ConnectButton";
 import Discover from "@/components/Discover";
 import Portfolio from "@/components/Portfolio";
 import Policy from "@/components/Policy";
+import Lending, { LENDING_EXAMPLES } from "@/components/Lending";
 import { History } from "@/components/Panels";
 import TickerTape from "@/components/TickerTape";
 import AssetInfo from "@/components/AssetInfo";
@@ -18,6 +19,8 @@ import { useWallet } from "@/components/wallet/WalletContext";
 export default function Home() {
   const [view, setView] = useState<View>("trade");
   const [symbol, setSymbol] = useState("SPY");
+  /** Changes after a loan action, so the Lending page reloads the position. */
+  const [loanVersion, setLoanVersion] = useState(0);
   const { account, address, configured, ready } = useWallet();
   const { stocks, loading } = useStocks();
 
@@ -44,6 +47,17 @@ export default function Home() {
             </section>
             <section className="chat-pane">
               <Chat key={account?.userId ?? "none"} account={account} walletConnected={!!address} onSymbol={setSymbol} onPolicy={() => setView("policy")} />
+            </section>
+          </>
+        )}
+        {view === "lending" && (
+          <>
+            <section className="lending-pane">
+              <Lending account={account} reload={loanVersion} />
+            </section>
+            <section className="chat-pane">
+              <Chat key={`lending-${account?.userId ?? "none"}`} account={account} walletConnected={!!address} onSymbol={setSymbol} onPolicy={() => setView("policy")}
+                examples={LENDING_EXAMPLES} placeholder="e.g. Deposit 1 TSLAC as collateral, then Borrow 50 USDC" onLendingDone={() => setLoanVersion((v) => v + 1)} />
             </section>
           </>
         )}

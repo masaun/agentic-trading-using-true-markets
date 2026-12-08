@@ -1,4 +1,4 @@
-import type { TxLink } from "@/components/types";
+import type { EvmChain, TxLink } from "@/components/types";
 
 export type StepStatus = "running" | "done" | "error";
 
@@ -45,8 +45,28 @@ export interface ChainOption {
   chainId?: number;
 }
 
+/** A loan action waiting for the user's decision. The rows are what the quote card shows. */
+export interface LendQuote {
+  quoteId: string;
+  action: "deposit" | "withdraw" | "borrow" | "repay";
+  symbol: string;
+  amount: string;
+  rows: [string, string][];
+  expiresAt: string;
+}
+
+/** A transaction the connected wallet sends: the True Markets wallet cannot sign contract calls. */
+export interface LendTx {
+  to: `0x${string}`;
+  data: `0x${string}`;
+  value: string;
+  label: string;
+}
+
 export type AgentEvent =
   | StepEvent
+  | { type: "lend"; quote: LendQuote }
+  | { type: "txs"; quoteId: string; action: LendQuote["action"]; symbol: string; amount: string; chain: EvmChain; txs: LendTx[] }
   | { type: "chains"; options: ChainOption[] }
   | { type: "quote"; quote: TradeQuote }
   | { type: "result"; result: TradeResult }

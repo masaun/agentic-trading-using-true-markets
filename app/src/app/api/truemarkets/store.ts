@@ -148,7 +148,7 @@ export async function clearPendingSigner(externalRefId: string) {
 
 // ---------------------------------------------------------------- items waiting for the user
 
-export type PendingKind = "quote" | "chain" | "withdrawal";
+export type PendingKind = "quote" | "chain" | "withdrawal" | "lending";
 
 /** Holds `data` until it is taken. Replaces an item with the same kind and id, and drops expired ones of its kind. */
 export async function putPendingItem(kind: PendingKind, id: string, userId: string, data: object, expiresAt: number) {

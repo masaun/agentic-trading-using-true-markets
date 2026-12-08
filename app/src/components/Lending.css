@@ -1,0 +1,15 @@
+.lending { max-width: 1120px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 16px; overflow: auto; width: 100%; }
+.lending h2 { margin: 0; font-size: 26px; }
+.lending h3 { margin: 0 0 8px; font-size: 18px; }
+.ln-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.ln-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.ln-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; font-variant-numeric: tabular-nums; }
+.ln-card span { color: var(--muted); font-size: 12px; }
+.ln-card b { font-size: 24px; }
+.ln-card small { color: var(--muted); font-size: 11px; }
+.hf.ok { color: var(--ok); } .hf.warn { color: var(--warn); } .hf.bad { color: var(--bad); }
+.ln-section { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); padding: 14px; }
+.ln-section .pf-card { margin: 0; }
+.ln-how ol { margin: 0 0 10px; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.ln-how .link { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; }
+.lending-pane { min-height: 0; overflow: auto; display: flex; }

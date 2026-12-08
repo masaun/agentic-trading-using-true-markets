@@ -1,6 +1,6 @@
 ---
 name: true-markets-trading
-description: Trade tokenized stocks and ETFs, check balances, look up prices and review order history on the True Markets Gateway through the `tmcli` command line. Use when the user asks to buy, sell, price-check, or review holdings/orders in this app.
+description: Trade tokenized stocks and ETFs, lend and borrow against bStocks on Aave V4 (Base), check balances, look up prices and review order history on the True Markets Gateway through the `tmcli` command line. Use when the user asks to buy, sell, deposit collateral, borrow, repay, price-check, or review holdings/orders in this app.
 license: MIT
 compatibility: Requires the agentic-trading app server (Next.js) to be running; Node 18+ for the standalone CLI.
 metadata:
@@ -28,6 +28,7 @@ Run `help` for the live list (it is generated from the CLI source, so it is alwa
 | Command | Purpose |
 | --- | --- |
 | `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--chain NAME\|ID] [--dry-run]` | Reads, checks and **quotes** an on-chain market order on the chain the user chose, or asks the user which chain. It does **not** execute: the user must click **Sign** in the chat |
+| `lend <markets\|positions\|deposit SYMBOL AMOUNT\|withdraw SYMBOL AMOUNT\|all\|borrow USDC AMOUNT\|repay USDC AMOUNT\|all>` | Lending and borrowing against bStocks on **Aave V4, Base mainnet only**. `markets` and `positions` read. The other four **quote** an action that the user signs. See **Lending and borrowing** below |
 | `balances` | Wallet balances |
 | `policy` | The user's trading policy and the last 24 hours' use (read-only) |
 | `account` | User ID and Solana/EVM wallet addresses |
@@ -48,6 +49,18 @@ Flags: `--usd` dollar amount of the quote currency, `--shares` number of shares,
 5. **Settle** — after Sign, the server checks the wallet link and the policy again, then signs, executes and settles; the chat shows the result.
 
 After `trade` returns "Quote ready", reply briefly: tell the user to review the quote and click Sign or Cancel. Never say the order was placed or executed, and never run `trade` again for the same request.
+
+## Lending and borrowing (bStocks on Aave V4, Base only)
+
+A **bStock** is a Coinbase tokenized stock (`AAPLC`, `AMZNC`, `GOOGLC`, `METAC`, `MSFTC`, `NVDAC`, `SPCXC`, `TSLAC`). The user can deposit one into Aave V4 as **collateral** and borrow **USDC** against it. Read `skill references/lending.md` for the full flow.
+
+- **Base mainnet only.** Aave V4 lists bStocks on Base only. If the user names another chain, or a stock that is not a bStock, run the `lend` command anyway: it refuses, and tells the user which bStocks they hold on Base so they can switch. Never route the request to another chain or to `trade`.
+- **USDC is the only borrowable asset.** Collateral is always a bStock.
+- **Collateral first.** For `lend borrow`, if the user has no collateral on Aave, or too little for the amount, the CLI asks them which bStock and how much to deposit. Relay it and stop. Never deposit on the user's behalf without an explicit instruction, and never run `lend deposit` and `lend borrow` for one request.
+- **One quote per request.** `lend deposit|withdraw|borrow|repay` returns "Quote ready" and stops: the user clicks **Sign**, and their connected wallet confirms each Aave transaction. You cannot sign. Never say the loan was made.
+- **Amounts** are in tokens (`lend deposit TSLAC 2`) or USDC (`lend borrow USDC 100`). Never guess an amount. `all` is accepted for `repay` and `withdraw`.
+- A reply starting `Not done:` is final for this request: report the reason. Never retry with a smaller amount, another asset or another chain. The CLI enforces the trading policy, the wallet link and a health-factor floor.
+- Warn briefly that borrowing can lead to liquidation. No investment advice.
 
 ## Order sizing and venue
 
@@ -112,6 +125,12 @@ User: *Buy $50 of AAPLC on chain ID 8453* → `{"command":"trade buy AAPLC --usd
 User: *Buy $50 of SPY* (no chain) → `{"command":"trade buy SPY --usd 50"}` → the CLI asks the user which chain; nothing more for you to do.
 
 User: *Sell 2 shares of NVIDIA for Tesla on Base* → `{"command":"assets NVDA --chain base"}` → `{"command":"assets TSLA --chain base"}` → `{"reply":"I can't swap one asset for another, so this takes two orders. First send “Sell 2 shares of NVDAC on Base”. After it completes, send “Buy $AMOUNT of TSLAC on Base”, with AMOUNT replaced by the dollars you want to spend. Nothing has been ordered."}`
+
+User: *Deposit 2 TSLAC as collateral* → `{"command":"lend deposit TSLAC 2"}` → `{"reply":"Here is your loan quote. Review it and click Sign. Your connected wallet will confirm each Aave transaction on Base."}`
+
+User: *Borrow 100 USDC* → `{"command":"lend borrow USDC 100"}` → if it asks which bStock to deposit first, stop (the CLI asked the user).
+
+User: *Borrow 100 USDC against NVDA on Robinhood* → `{"command":"lend borrow USDC 100"}` → the CLI refuses (Base only) and says which bStocks the user holds on Base.
 
 User: *How is Tesla doing this month?* → `{"command":"price TSLA --days 30"}` → summarise.
 

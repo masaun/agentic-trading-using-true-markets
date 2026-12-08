@@ -5,8 +5,8 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 | Path | Role |
 | --- | --- |
 | [SKILL.md](SKILL.md) | Skill metadata (frontmatter) + instructions: protocol, command table, rules |
-| [references/](references/) | On-demand docs (`skill references/<file>.md`): [trading-workflows.md](references/trading-workflows.md) |
-| [scripts/cli/](scripts/cli/) | `tmcli`: the executable actions (trade, balances, price, …). See its [README](scripts/cli/README.md) |
+| [references/](references/) | On-demand docs (`skill references/<file>.md`): [trading-workflows.md](references/trading-workflows.md), [lending.md](references/lending.md) |
+| [scripts/cli/](scripts/cli/) | `tmcli`: the executable actions (trade, lend, balances, price, …). See its [README](scripts/cli/README.md) |
 | [route.ts](route.ts) | `GET /api/agent/agent-skills` (manifest), `POST` (run one command as the logged-in user) |
 
 ## Table of contents
@@ -32,6 +32,7 @@ The commands enforce these (swaps excepted), whoever the caller is. The full rul
 | Chain | A chat order must name a chain, or the Agent asks and the run ends; the order is held for 5 minutes in the database. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first listing the policy allows, with real funds once the quote is confirmed | [Chain selection](../../../../../README.md#chain-selection) |
 | Wallet link | With the registry on, `trade` and `confirm` refuse an unlinked or unreadable link, which ends trading for that run | [Where the link is checked](../../../../../README.md#where-the-link-is-checked) |
 | Trading policy | Checked at `trade` and again at `confirm`. A refusal ends trading for that run. The `policy` command is read-only | [Trading policy](../../../../../README.md#trading-policy) |
+| Lending | `lend deposit\|withdraw\|borrow\|repay` only quotes. Base only and bStocks only; a borrow without enough collateral asks what to deposit and quotes nothing; a health-factor floor applies. The connected wallet signs the Aave transactions in the web app, so `confirm` does not apply | [Lending and borrowing](../../../../../README.md#lending-and-borrowing) |
 | Swaps | None. Instructions in `SKILL.md`, not a check in the CLI: the model runs no `trade` and replies with two orders. The offline parser does not apply them | [Swaps](../../../../../README.md#swaps) |
 
 ## Reference

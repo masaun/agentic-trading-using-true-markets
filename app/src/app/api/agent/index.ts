@@ -12,6 +12,7 @@ const LLM_NAME = "Trading Agent using NEAR AI (confidential inference)";
 const LLM_LABEL = `Understanding your request with ${LLM_NAME}`;
 const REVIEW_LABEL = `Reviewing the result with ${LLM_NAME}`;
 const QUOTE_READY = "Here is your quote. Review it and click Sign to execute, or Cancel.";
+const LOAN_QUOTE_READY = "Here is your loan quote. Review it and click Sign: your connected wallet will then confirm each Aave transaction on Base. Or Cancel.";
 
 /** `trade` stopped to ask the user for a chain or an exact symbol. Only the user can answer, so the run ends there. */
 const awaitingUser = (r: CmdResult) => (r.data as { awaitingUser?: boolean } | undefined)?.awaitingUser === true;
@@ -42,6 +43,11 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   if (!process.env.NEAR_AI_API_KEY) {
     // Offline fallback: regex intent -> same command, same guardrails.
     step("llm", "Understanding your request (local parser — NEAR_AI_API_KEY not set)", "done");
+    const loan = localLendCommand(prompt);
+    if (loan) {
+      const r = await execute(loan, ctx);
+      return emit({ type: "reply", text: r.ok && !awaitingUser(r) && /^Quote ready/.test(r.text) ? LOAN_QUOTE_READY : r.text });
+    }
     const intent = parseHeuristic(prompt);
     if (intent.action !== "trade") {
       const line = localReadCommand(prompt);
@@ -97,5 +103,20 @@ function localReadCommand(prompt: string): string | null {
   if (/\b(orders?|history)\b/.test(p)) return "orders";
   if (/\b(wallet|account)\b/.test(p)) return "account";
   if (/\bprice|how is|how's/.test(p) && sym) return `price ${sym}`;
+  return null;
+}
+
+/** Local mapping of lending prompts when no LLM is configured. The command still applies every check. */
+function localLendCommand(prompt: string): string | null {
+  const num = (x: string) => x.replace(/,/g, "");
+  let m = prompt.match(/\b(?:deposit|supply|lend|collateralize)\s+\$?([\d.,]+)\s*(?:shares?\s+(?:of\s+)?)?([A-Za-z]{2,6})\b/i);
+  if (m) return `lend deposit ${m[2].toUpperCase()} ${num(m[1])}`;
+  m = prompt.match(/\bborrow\s+\$?([\d.,]+)\s*(?:usdc|usd|dollars?)?/i);
+  if (m) return `lend borrow USDC ${num(m[1])}`;
+  m = prompt.match(/\brepay\s+(all|\$?[\d.,]+)/i);
+  if (m) return `lend repay USDC ${num(m[1].replace("$", "").toLowerCase())}`;
+  m = prompt.match(/\bwithdraw\s+(all|[\d.,]+)\s*(?:shares?\s+(?:of\s+)?)?([A-Za-z]{2,6})\b/i);
+  if (m && !/^(?:usdc?|usd)$/i.test(m[2])) return `lend withdraw ${m[2].toUpperCase()} ${num(m[1].toLowerCase())}`;
+  if (/\b(?:borrow|lend|loan|collateral|health factor)/i.test(prompt)) return /market|what can i/i.test(prompt) ? "lend markets" : "lend positions";
   return null;
 }

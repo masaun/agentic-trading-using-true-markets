@@ -29,6 +29,13 @@
 
 <br>
 
+- **Lend and borrow against bStocks** - thanks to [Aave V4](https://aave.com/docs/aave-v4/getting-started/typescript) and [Coinbase Tokenized Stocks](https://docs.base.org/sdks/tokenized-stocks/overview) (bStocks):
+   - From the new `Lending` page, the AI Trading Agent deposits and withdraws bStocks as collateral and borrows and repays USDC on Aave V4, on behalf of the user, from a prompt in the chat box (for example "Deposit 2 TSLAC as collateral", then "Borrow 100 USDC").
+   - **Base mainnet only**, because Aave V4 lists bStocks there only. A request on another chain, or for a stock that is not a bStock, is refused, and the Agent points to the bStocks the user holds on Base.
+   - **Collateral first**: if a borrow has no (or too little) collateral behind it, the Agent asks the user what to deposit before it borrows anything.
+
+<br>
+
 ## Table of contents
 
 - [Introduction](#introduction)
@@ -40,6 +47,7 @@
 - [Choosing a chain](#choosing-a-chain)
 - [Order sizing and swaps](#order-sizing-and-swaps)
 - [Trading policy](#trading-policy)
+- [Lending and borrowing](#lending-and-borrowing)
 - [Wallets, funds and the chat lock](#wallets-funds-and-the-chat-lock)
 - [Pages](#pages)
 - [Supported chains & block explorers](#supported-chains--block-explorers)
@@ -76,17 +84,19 @@
 ## Architecture
 
 <p align="center">
-  <img src="docs/architecture.svg" alt="Architecture diagram: browser UI, Next.js server, NEAR AI Cloud, True Markets APIs, the wallet registry on Base, Supabase and public data sources" width="980">
+  <img src="docs/architecture.svg" alt="Architecture diagram: browser UI, Next.js server, NEAR AI Cloud, True Markets APIs, the wallet registry on Base, Aave V4 lending on Base, Supabase and public data sources" width="980">
 </p>
 
 | Layer | Role |
 | --- | --- |
-| Browser (Next.js UI) | **Policy**, **Trade** (price chart, news, chat), **Discover**, **Portfolio** and **History**; wallet sign-in, total balance, deposits and withdrawals |
+| Browser (Next.js UI) | **Policy**, **Trade** (price chart, news, chat), **Discover**, **Lending** (Aave V4 position and chat), **Portfolio** and **History**; wallet sign-in, total balance, deposits and withdrawals. The connected wallet sends the Aave transactions |
 | Next.js server | Route handlers, sign-in, the True Markets client and all policy checks. Writes no files: its state is in the database |
 | Internal AI Trading Agent | NEAR AI reads `SKILL.md` and drives the platform with `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) and CLI, also callable from a terminal or an external agent |
 | NEAR AI Cloud | Confidential (TEE), OpenAI-compatible inference ([details](#how-near-ai-is-used)) |
 | True Markets | Accounts and wallets, assets, quotes, orders, execution, balances and market data ([details](#how-true-marketss-api-is-used)) |
+| Lending module | [`app/api/lending`](app/src/app/api/lending/): the `tmcli lend` command, health-factor and Base-only checks, and the Aave V4 client ([details](#lending-and-borrowing)) |
+| Aave V4 (Base) | The "Coinbase Stocks" market: bStocks as collateral, USDC borrowed, through [`@aave/client`](https://aave.com/docs/aave-v4/getting-started/typescript) |
 | Wallet registry (Base) | [Solidity contract](contracts/README.md) recording a connected wallet's True Markets wallets and trading policy |
 | Supabase PostgreSQL | Accounts, encrypted signer keys, orders, pending quotes and locks ([details](app/README.md#storage)) |
 | Public data sources | Yahoo Finance RSS (news), Wikipedia and Wikidata (company details), image hosts named in the catalog (logos) |
@@ -319,6 +329,94 @@ Use the listed symbol: a plain order for `TSLA` is not redirected to `TSLAC`. Re
 
 Storage, enforcement and 24-hour counting: [app/README.md](app/README.md#trading-policy).
 
+## Lending and borrowing
+
+The **Lending** page (left menu) shows the user's [Aave V4](https://aave.com/docs/aave-v4/getting-started/typescript) position on Base, and its chat lets the AI Trading Agent lend and borrow on the user's behalf. Collateral is a **bStock**: a [Coinbase tokenized stock](https://docs.base.org/sdks/tokenized-stocks/overview) (`AAPLC`, `AMZNC`, `GOOGLC`, `METAC`, `MSFTC`, `NVDAC`, `SPCXC`, `TSLAC`, as Aave lists them today). The only borrowable asset is **USDC**.
+
+| You say | The Agent runs | Result |
+| --- | --- | --- |
+| "Deposit 2 TSLAC as collateral" | `lend deposit TSLAC 2` | Quote, then **Sign** |
+| "Borrow 100 USDC" | `lend borrow USDC 100` | Quote, then **Sign**. With no or too little collateral: asks what to deposit first |
+| "Repay 50 USDC" / "Repay all" | `lend repay USDC 50` | Quote, then **Sign** |
+| "Withdraw 1 TSLAC" | `lend withdraw TSLAC 1` | Quote, then **Sign** |
+| "What can I borrow?" / "Show my loan" | `lend markets` / `lend positions` | A reply, no signature |
+
+**What the Agent refuses or asks**
+
+| Case | What happens |
+| --- | --- |
+| A chain other than Base in the prompt ("... on Robinhood") | Refused. The reply lists the bStocks held on Base and suggests a prompt such as "Deposit 2 TSLAC as collateral". With none, it suggests buying one on Base first |
+| A stock that Aave does not list as a bStock (for example `SPY`) | Refused, with the same pointer |
+| A borrow with no collateral, or more than the collateral allows | Nothing is borrowed. The Agent asks which bStock, and how much, to deposit first, and shows the user's balances and their rough value |
+| Anything but USDC borrowed, or USDC deposited as collateral | Refused |
+| A borrow or withdrawal that would leave the health factor under the floor (default 1.50; liquidation is 1.00) | Refused, from Aave's own simulation. A simulation that fails also refuses |
+| The wallet link, trading pause, allowed chains and tickers, per-order dollar limit | Checked at the quote and again at Sign, as for orders |
+| A paused or frozen Aave reserve (for example a corporate action) | Refused until it reopens |
+| Not enough of the token in either wallet | Refused, naming both balances |
+
+**Who signs.** The True Markets Gateway signs trades and token transfers only, never a contract call, so the **connected wallet** signs every Aave transaction. The LLM signs nothing: the **Sign** button is the only path.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor U as User
+  participant B as Browser (chat + connected wallet)
+  participant S as Next.js server (Agent + tmcli)
+  participant N as NEAR AI
+  participant T as True Markets Gateway
+  participant A as Aave V4 API
+  participant P as Aave V4 on Base
+
+  U->>B: "Deposit 2 TSLAC as collateral" (or "Borrow 100 USDC")
+  B->>S: POST /api/agent
+  S->>N: SKILL.md and prompt
+  N-->>S: tmcli lend deposit TSLAC 2
+  S->>S: Base only? bStock? wallet link, policy
+  S->>A: Read markets and the user's position
+  S->>T: Read True Markets balances
+  alt Borrow without enough collateral
+    S-->>B: "Which bStock and how much do you want to deposit first?"
+  else Quote
+    S->>A: Simulate the health factor (borrow, withdraw)
+    S->>T: Prepare a transfer if the token is in the True Markets wallet
+    S-->>B: Quote card with Sign / Cancel
+    U->>B: Click Sign
+    B->>S: POST /api/lending/confirm
+    S->>S: Check link, policy and health factor again
+    opt Token is in the True Markets wallet
+      S->>T: Sign and execute the transfer to the connected wallet
+    end
+    S->>A: Build the transactions (approve, then supply / borrow / repay / withdraw)
+    S-->>B: Transactions, checked to call only Aave and bStock contracts
+    loop Each transaction
+      B->>P: The connected wallet signs and sends it
+    end
+    B-->>U: Result table with the transaction links
+  end
+```
+
+| Step | Where | Detail |
+| --- | --- | --- |
+| Move the token | True Markets wallet → connected wallet | Only when the connected wallet lacks the amount. A reviewed Gateway transfer that the server signs after **Sign**. Used for a deposit of a bStock and for a repayment in USDC. The True Markets token must be the same contract as Aave's, or the move is refused |
+| Approve and supply, borrow, repay or withdraw | Connected wallet → Aave V4 spoke on Base | One wallet confirmation per transaction. The server accepts only calls to the Aave spoke, its gateway and the bStock or USDC contracts, on chain 8453, sending no ETH |
+| Where funds land | Connected wallet | Borrowed USDC and withdrawn bStocks arrive there. **Deposit funds** moves them back to the True Markets wallet |
+
+**How Aave is used** ([`aave.ts`](app/src/app/api/lending/aave.ts))
+
+| Aave call (`@aave/client`) | Used for |
+| --- | --- |
+| `reserves` | The Base markets: bStocks, USDC, collateral factors, APYs, paused or frozen status, spoke and token addresses |
+| `userPositions`, `userSupplies`, `userBorrows` | The user's collateral, debt, borrowing power and health factor |
+| `preview` | Health factor after a borrow or withdrawal, before a quote is offered |
+| `supply` (with collateral on), `borrow`, `repay`, `withdraw` | The transactions for the connected wallet: approvals first, then the action |
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `LENDING_MIN_HEALTH_FACTOR` | `1.5` | A borrow or withdrawal may not leave the health factor below this |
+| `MAX_ORDER_USD` | `1000` | Also caps a single borrow, with the user's own per-order limit |
+
+**Limits to know.** Aave's tokens are for eligible persons outside the United States (Regulation S). Chainlink's 24/5 price feeds hold the last price over weekends and holidays, so a position can be riskier than its health factor shows. A **repay all** repays the debt read at the quote, so a few cents of interest can remain. Loan quotes are signed in the web app only: `tmcli confirm` signs trades, and a loan needs the browser wallet. Loans are not recorded in the database or counted against the 24-hour limits: the position is read from Aave. Plan and research: [docs/bstocks-loan-plan.md](docs/bstocks-loan-plan.md).
+
 ## Wallets, funds and the chat lock
 
 | Topic | Behaviour |
@@ -336,6 +434,7 @@ Storage, enforcement and 24-hour counting: [app/README.md](app/README.md#trading
 | --- | --- |
 | **Trade** | Price chart (1h, 24h, Week, Month, Year), news and an **About** card for the selected asset, and the chat. The asset name opens **Select Asset**: your holdings and all stocks and ETFs, searchable and filterable by type and network ([details](app/README.md#market-pages-and-data-sources)) |
 | **Discover** | Every stock and ETF with price, daily change, token value and a 7-day trend; search, filters, favorites ([details](app/README.md#discover-page)) |
+| **Lending** | Aave V4 position on Base (collateral, debt, borrowing power, health factor), the bStocks held in each wallet with their collateral factor and APY, and a chat where the AI Trading Agent deposits, borrows, repays and withdraws on a prompt ([details](#lending-and-borrowing)) |
 | **Portfolio** | Value and 24-hour change, a value chart, Cash / Stocks / ETFs overview with profit and loss, **Balances** and **Order History** ([details](app/README.md#portfolio-page)) |
 | **History** | Orders placed from this app, with status and the Gateway's transaction hash ([details](app/README.md#history-page)) |
 
@@ -352,7 +451,7 @@ Storage, enforcement and 24-hour counting: [app/README.md](app/README.md#trading
 | Optimism | EVM | 10 | `optimism` | No | [optimistic.etherscan.io](https://optimistic.etherscan.io) |
 | Polygon | EVM | 137 | `polygon` | No | [polygonscan.com](https://polygonscan.com) |
 
-Mainnets only. **Orders** follows the Gateway's list of spot chains; the other chains are used for deposits, withdrawals and explorer links where the catalog lists them. The chains you can trade a ticker on are those the Gateway catalog lists for it, mostly Solana, Robinhood Chain and Base. A transaction link is the Gateway's `explorer_url`, or else the explorer above; without either, the hash is shown without a link.
+Mainnets only. **Lending** runs on Base only. **Orders** follows the Gateway's list of spot chains; the other chains are used for deposits, withdrawals and explorer links where the catalog lists them. The chains you can trade a ticker on are those the Gateway catalog lists for it, mostly Solana, Robinhood Chain and Base. A transaction link is the Gateway's `explorer_url`, or else the explorer above; without either, the hash is shown without a link.
 
 ## Quick start
 
@@ -366,6 +465,7 @@ npm run db:setup && npm run dev      # http://localhost:3000
 | --- | --- | --- |
 | Create accounts and trade | `TM_ORGANIZATION_ID`, `TM_API_KEY_ID`, `TM_API_PRIVATE_KEY` (organization API key) | [API key setup](app/README.md#api-key-setup) |
 | Use the LLM | `NEAR_AI_API_KEY`, `NEAR_AI_MODEL` | [How NEAR AI is used](#how-near-ai-is-used) |
+| Change the lending safety floor | `LENDING_MIN_HEALTH_FACTOR` (default `1.5`) | [Lending and borrowing](#lending-and-borrowing) |
 | Link wallets and store policies on Base | `WALLET_REGISTRY_ADDRESS`, `WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY` | [Use](#deployed-contract) or [deploy](contracts/README.md#deploy-to-base-mainnet) a registry |
 | Host the app | Project root directory `app` | [Deploy on Vercel](app/README.md#deploy-on-vercel) |
 
@@ -375,9 +475,11 @@ npm run db:setup && npm run dev      # http://localhost:3000
 | --- | --- |
 | [app/](app/) | Next.js project: UI, route handlers, internal AI Trading Agent, True Markets client |
 | [app/src/app/api/agent/agent-skills/](app/src/app/api/agent/agent-skills/) | Agent Skill (`SKILL.md`, `references/`) and the `tmcli` CLI (`scripts/cli`) |
+| [app/src/app/api/lending/](app/src/app/api/lending/) | Lending: `aave.ts` (Aave V4 client), `service.ts` (`tmcli lend`, Sign step, Lending page data), routes `/api/lending` and `/api/lending/confirm` |
 | [app/db/](app/db/) | Database tables (`schema.sql`), setup and migration scripts |
 | [contracts/](contracts/) | Foundry project: the registry contract, its tests and deploy script |
 | [docs/architecture.svg](docs/architecture.svg) | Architecture diagram |
+| [docs/bstocks-loan-plan.md](docs/bstocks-loan-plan.md) | Plan and research behind the lending feature |
 
 ## Demo video
 
@@ -398,6 +500,8 @@ npm run db:setup && npm run dev      # http://localhost:3000
 | --- | --- |
 | [True Markets documentation](https://docs.truemarkets.co) | The trading and market-data platform behind the app |
 | [True Markets Gateway API](https://docs.truemarkets.co/gateway) | Accounts and wallets for each user, quotes, orders, balances and portfolio |
+| [Aave V4 TypeScript client](https://aave.com/docs/aave-v4/getting-started/typescript) | Reading markets and positions and building the lending transactions |
+| [Coinbase Tokenized Stocks](https://docs.base.org/sdks/tokenized-stocks/overview) · [Aave announcement](https://aave.com/blog/coinbase-tokenized-stocks) | The bStocks used as collateral on Base |
 | [NEAR AI documentation](https://docs.near.ai) | The language model behind the chat |
 | [NEAR AI private inference](https://docs.near.ai/cloud/private-inference) | Confidential inference in a Trusted Execution Environment (TEE) |
 | [Agent Skills](https://agentskills.io) | The format of the skill that teaches the AI Trading Agent how to operate the app |
