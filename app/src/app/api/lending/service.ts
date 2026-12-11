@@ -423,8 +423,8 @@ async function quoteTransfer(ctx: Ctx, market: Market, rawAmount: string | undef
     ["Step", "1 of 3 · Move to your connected wallet"],
     ["Asset", `${market.symbol} · Base`],
     ["Amount", `${amount} ${market.symbol}`],
-    ["Fee", move.fee && Number(move.fee) > 0 ? `${move.fee}` : "none"],
-    ["You receive", `${qtyText(received)} ${market.symbol}`],
+    ["Fee", move.fee && Number(move.fee) > 0 ? `${move.fee}` : "A small network fee may be taken from the amount"],
+    ["You receive", `${move.fee && Number(move.fee) > 0 ? "" : "up to "}${qtyText(received)} ${market.symbol}`],
     ["From → to", "True Markets wallet → connected wallet"],
   ]);
 }
@@ -587,21 +587,23 @@ async function settleTransfer(user: StoredUser, market: Market, item: PendingLen
   step("move", label, "done", r.txHash ? `Tx: ${r.url ?? r.txHash}` : `Status: ${r.status}`);
 
   step("arrive", "Waiting for the tokens to arrive in your connected wallet", "running");
-  const expected = (before ?? 0) + move.received;
+  // Any increase means it arrived: a network fee can come out of the amount on-chain even when the Gateway quotes none.
   let have: number | undefined;
-  for (let i = 0; i < 30; i++) {
+  let arrived = false;
+  for (let i = 0; i < 30 && !arrived; i++) {
     have = await balance();
-    if (before !== undefined && have !== undefined && have + 1e-9 >= expected) break;
-    await new Promise((r2) => setTimeout(r2, 2000));
+    arrived = before !== undefined && have !== undefined && have > before + 1e-9;
+    if (!arrived) await new Promise((r2) => setTimeout(r2, 2000));
   }
-  const arrived = before !== undefined && have !== undefined && have + 1e-9 >= expected;
   step("arrive", "Waiting for the tokens to arrive in your connected wallet", arrived ? "done" : "error");
   const symbol = item.symbol.toUpperCase();
+  const fee = arrived ? Number(move.qty) - (have! - before!) : 0;
+  const feeNote = fee > 1e-9 ? ` A network fee of ${qtyText(fee)} ${symbol} was taken from the transfer.` : "";
   const text = !arrived
     ? `The transfer was sent, but I could not confirm that it arrived. Check your connected wallet in a minute before lending. Do not send the transfer again.`
     : item.symbol === usdcOf([market])?.symbol
-      ? `Step 1 done: your connected wallet now holds ${qtyText(have!)} ${symbol}.`
-      : `Step 1 done: your connected wallet now holds ${qtyText(have!)} ${symbol}. Next (step 2): say “Lend ${plain(have!, market.decimals)} ${symbol}”.`;
+      ? `Step 1 done: your connected wallet now holds ${qtyText(have!)} ${symbol}.${feeNote}`
+      : `Step 1 done: your connected wallet now holds ${qtyText(have!)} ${symbol}.${feeNote} Next (step 2): say “Lend ${plain(have!, market.decimals)} ${symbol}”.`;
   emit({ type: "reply", text });
   return { ok: true, text };
 }
