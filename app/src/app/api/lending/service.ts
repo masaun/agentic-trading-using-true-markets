@@ -184,8 +184,8 @@ interface Move {
   withdrawalId: string;
   qty: string;
   fee?: string;
-  /** What arrives after the fee, when the Gateway says. */
-  received?: string;
+  /** What arrives after the fee. */
+  received: number;
 }
 
 /** Creates the unsigned Gateway transfer of `qty` to the connected wallet. */
@@ -193,7 +193,9 @@ async function prepareMove(user: StoredUser, h: Holding, qty: string): Promise<M
   if (!h.tmAssetId) refuse(`Your True Markets wallet holds no ${h.market.symbol} on Base.`);
   if (!h.sameToken) refuse(`Your True Markets ${h.market.symbol} is not the token Aave accepts (${h.market.token}), so it cannot be moved into Aave.`);
   const q = await prepareWithdrawal(user, h.tmAssetId!, qty).catch((e) => refuse(`The transfer out of your True Markets wallet could not be prepared: ${readableError(e)}`));
-  return { withdrawalId: q.withdrawalId, qty, fee: q.fee, received: q.received };
+  // Before a transfer executes, the Gateway can report `received` as "0": nothing has arrived yet. Then use qty - fee.
+  const received = Number(q.received) > 0 ? Number(q.received) : Number(qty) - (Number(q.fee) || 0);
+  return { withdrawalId: q.withdrawalId, qty, fee: q.fee, received };
 }
 
 /**
@@ -207,8 +209,8 @@ async function planMove(user: StoredUser, h: Holding, amount: number): Promise<M
     refuse(`You hold ${fmt(h.wallet)} ${h.market.symbol} in your connected wallet and ${fmt(h.tm)} in your True Markets wallet on Base, but ${fmt(amount)} is needed.`);
   }
   const move = await prepareMove(user, h, plain(short, h.market.decimals, true));
-  if (move.received && Number(move.received) + 1e-9 < short) {
-    refuse(`The transfer fee leaves you ${qtyText(short - Number(move.received))} ${h.market.symbol} short. Move more ${h.market.symbol} to your connected wallet first.`);
+  if (move.received + 1e-9 < short) {
+    refuse(`The transfer fee leaves you ${qtyText(short - move.received)} ${h.market.symbol} short. Move more ${h.market.symbol} to your connected wallet first.`);
   }
   return move;
 }
@@ -411,7 +413,7 @@ async function quoteTransfer(ctx: Ctx, market: Market, rawAmount: string | undef
   }
 
   const move = await prepareMove(ctx.user, h, amount);
-  const received = move.received ? Number(move.received) : n;
+  const { received } = move;
   if (!(received > 0)) refuse(`The transfer fee (${move.fee ?? "unknown"}) is as large as the amount, so nothing would arrive. Move a larger amount.`);
   const lost = (n - received) / n;
   if (lost > FEE_ASK_SHARE && !ctx.approved?.fee) {
@@ -585,7 +587,7 @@ async function settleTransfer(user: StoredUser, market: Market, item: PendingLen
   step("move", label, "done", r.txHash ? `Tx: ${r.url ?? r.txHash}` : `Status: ${r.status}`);
 
   step("arrive", "Waiting for the tokens to arrive in your connected wallet", "running");
-  const expected = (before ?? 0) + Number(move.received ?? move.qty);
+  const expected = (before ?? 0) + move.received;
   let have: number | undefined;
   for (let i = 0; i < 30; i++) {
     have = await balance();
