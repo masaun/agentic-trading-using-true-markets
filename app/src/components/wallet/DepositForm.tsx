@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { formatUnits, getAddress, type Hex } from "viem";
 import type { DepositAsset, FundsOverview } from "@/components/types";
-import { chainId, sendDeposit, walletBalance, walletError, waitForReceipt } from "./evm";
+import { chainId, parseAmount, sendDeposit, walletBalance, walletError, waitForReceipt } from "./evm";
 import { useWallet } from "./WalletContext";
 
 interface Sent { hash: Hex; url?: string; status: "waiting" | "success" | "reverted" | "pending" }
@@ -15,6 +15,7 @@ const STATUS = {
   pending: "Not confirmed yet. Check the transaction before sending again.",
 };
 
+/** Enter an amount, review the quote, then Sign. The wallet is asked for nothing before that click. */
 export default function DepositForm({ overview, onBusy }: { overview: FundsOverview; onBusy: (busy: boolean) => void }) {
   const { wallet, openConnect, logout, fundsChanged } = useWallet();
   const { depositAssets, depositAddress } = overview;
@@ -24,6 +25,7 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
   const [busy, setBusy] = useState("");
   const [sent, setSent] = useState<Sent | null>(null);
   const [held, setHeld] = useState("");
+  const [reviewing, setReviewing] = useState(false);
   const asset = depositAssets.find((a) => a.assetId === assetId);
   const owner = getAddress(overview.wallet);
 
@@ -40,9 +42,19 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
     return () => { stale = true; };
   }, [asset, wallet, owner, sent?.status]);
 
-  async function deposit(e: React.FormEvent) {
+  function review(e: React.FormEvent) {
     e.preventDefault();
     setErr(""); setSent(null);
+    try {
+      parseAmount(amount, asset!.decimals);
+      setReviewing(true);
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  }
+
+  async function sign() {
+    setErr("");
     onBusy(true);
     try {
       await send(asset!);
@@ -59,6 +71,7 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
     const url = asset.evm.explorer ? `${asset.evm.explorer}/tx/${hash}` : undefined;
     setSent({ hash, url, status: "waiting" });
     setAmount("");
+    setReviewing(false);
     // The transaction is out: the dialog may be closed while it confirms.
     setBusy("Confirming…"); onBusy(false);
     const status = await waitForReceipt(wallet!.provider, asset.evm, hash);
@@ -76,8 +89,33 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
   }
   if (!depositAssets.length) return <div className="empty">No depositable assets are listed right now.</div>;
 
+  if (reviewing && asset) {
+    return (
+      <div className="funds-form">
+        <div className="quote">
+          <div className="quote-title">Deposit quote · review before signing</div>
+          <table className="result"><tbody>
+            {[
+              ["Amount", `${amount} ${asset.symbol}`],
+              ["Network", asset.evm.name],
+              ["From (your wallet)", overview.wallet],
+              ["To (True Markets wallet)", depositAddress],
+              ["Network fee", "Paid by your wallet, shown there before you confirm"],
+            ].map(([k, v]) => <tr key={k}><th>{k}</th><td className={v.startsWith("0x") ? "addr" : undefined}>{v}</td></tr>)}
+          </tbody></table>
+          <div className="quote-actions">
+            <button type="button" className="btn" disabled={!!busy} onClick={sign}>{busy || "Sign"}</button>
+            <button type="button" className="btn ghost" disabled={!!busy} onClick={() => { setReviewing(false); setErr(""); }}>Cancel</button>
+          </div>
+          <div className="note">⚠ Real transaction: Sign opens your wallet to send real funds.</div>
+        </div>
+        {err && <div className="err" role="alert">{err}</div>}
+      </div>
+    );
+  }
+
   return (
-    <form className="funds-form" onSubmit={deposit}>
+    <form className="funds-form" onSubmit={review}>
       <label>
         Asset and network
         <select className="input" value={assetId} disabled={!!busy} onChange={(e) => { setAssetId(e.target.value); setErr(""); }}>
@@ -101,7 +139,7 @@ export default function DepositForm({ overview, onBusy }: { overview: FundsOverv
           <div className="addr">{sent.url ? <a href={sent.url} target="_blank" rel="noreferrer noopener">{sent.hash}</a> : sent.hash}</div>
         </div>
       )}
-      <button className="btn" disabled={!!busy || !amount}>{busy || "Deposit funds"}</button>
+      <button className="btn" disabled={!!busy || !amount}>{busy || "Review deposit"}</button>
     </form>
   );
 }
