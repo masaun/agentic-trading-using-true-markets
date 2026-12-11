@@ -45,6 +45,12 @@ export interface ChainOption {
   chainId?: number;
 }
 
+/** One answer to a question from the Agent: the chip's text, and the message a click sends. */
+export interface AskOption {
+  label: string;
+  prompt: string;
+}
+
 /** A loan action waiting for the user's decision. The rows are what the quote card shows. */
 export interface LendQuote {
   quoteId: string;
@@ -71,6 +77,8 @@ export type AgentEvent =
   /** The Agent asked a yes/no question and waits for the user's answer. */
   | { type: "approval" }
   | { type: "chains"; options: ChainOption[] }
+  /** The Agent asked an open question and offers these answers. The user can also type one. */
+  | { type: "options"; options: AskOption[] }
   | { type: "quote"; quote: TradeQuote }
   | { type: "result"; result: TradeResult }
   | { type: "reply"; text: string }

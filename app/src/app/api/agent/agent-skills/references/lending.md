@@ -40,6 +40,15 @@ It asks in the chat and waits for "yes" or "no" (5 minutes). The server reads th
 | "Lend all" with nothing in the connected wallet, but tokens in True Markets | Move them there first? | Quotes the transfer |
 | "Withdraw" with nothing on Aave, but tokens in True Markets | Did you mean move them? | Quotes the transfer |
 
+## Vague withdrawals
+
+"Withdraw funds", "Move funds to connected wallet" and "Withdraw 2 TSLAC" do not say where from. The app asks before the model is called, with one button per choice:
+
+| Button | Sends | Runs |
+| --- | --- | --- |
+| True Markets wallet: all NVDAC | "Move all NVDAC from my True Markets wallet to my connected wallet" | `lend transfer NVDAC all` |
+| Aave V4: all TSLAC | "Withdraw all TSLAC from Aave" | `lend withdraw TSLAC all` |
+
 ## Rules the CLI enforces
 
 1. **Base only.** Another chain in the prompt, or a stock Aave does not list, is refused. The reply names the bStocks the user holds on Base.

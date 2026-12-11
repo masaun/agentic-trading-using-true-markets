@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AgentEvent, ChainOption, LendQuote, LendTx, StepEvent, TradeQuote, TradeResult } from "@/app/api/agent/types";
+import type { AgentEvent, AskOption, ChainOption, LendQuote, LendTx, StepEvent, TradeQuote, TradeResult } from "@/app/api/agent/types";
 import type { LoadedPolicy } from "@/app/api/policy/source";
 import ResultTable from "./ResultTable";
 import type { Account, EvmChain, TxLink } from "./types";
@@ -10,7 +10,7 @@ import { sendCall, walletError, waitForReceipt } from "./wallet/evm";
 import { api, useWallet } from "./wallet/WalletContext";
 
 interface LendDone { action: LendQuote["action"]; symbol: string; amount: string; txs: TxLink[]; next?: string }
-interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; lend?: LendQuote; lendDone?: LendDone; chains?: ChainOption[]; approval?: boolean; decided?: "signing" | "cancelled" | "done"; busy: boolean }
+interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; lend?: LendQuote; lendDone?: LendDone; chains?: ChainOption[]; options?: AskOption[]; approval?: boolean; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
 const EXAMPLES = ["Buy $50 of SPY", "Buy 2 shares of NVDA", "Sell $25 of TSLA"];
 
@@ -74,6 +74,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
         if (e.type === "symbol") onSymbol(e.symbol);
         else if (e.type === "step") patch(id, (t) => ({ ...t, steps: t.steps.some((s) => s.id === e.id) ? t.steps.map((s) => (s.id === e.id ? e : s)) : [...t.steps, e] }));
         else if (e.type === "chains") patch(id, (t) => ({ ...t, chains: e.options }));
+        else if (e.type === "options") patch(id, (t) => ({ ...t, options: e.options }));
         else if (e.type === "quote") patch(id, (t) => ({ ...t, quote: e.quote }));
         else if (e.type === "result") patch(id, (t) => ({ ...t, result: e.result }));
         else if (e.type === "lend") patch(id, (t) => ({ ...t, lend: e.quote }));
@@ -241,6 +242,14 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
                     <button key={c.chain} type="button" className="chip" disabled={!canPrompt || busy} onClick={() => send(c.label)}>
                       {c.label}{c.chainId !== undefined && ` · ${c.chainId}`}
                     </button>
+                  ))}
+                </div>
+              )}
+              {/* Answers to the Agent's question. Typing another message works too. */}
+              {t.options && !t.busy && i === turns.length - 1 && (
+                <div className="chips options" role="group" aria-label="Choose an answer">
+                  {t.options.map((o) => (
+                    <button key={o.prompt} type="button" className="chip" disabled={!canPrompt || busy} onClick={() => send(o.prompt)}>{o.label}</button>
                   ))}
                 </div>
               )}

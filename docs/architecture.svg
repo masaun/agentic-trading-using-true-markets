@@ -34,7 +34,7 @@
   <rect x="268" y="116" width="148" height="150" rx="6" class="box "/>
   <text x="342" y="136" class="t" text-anchor="middle">Chat (right)</text>
   <text x="342" y="158" class="s" text-anchor="middle">live steps</text>
-  <text x="342" y="175" class="s" text-anchor="middle">which chain? approve?</text>
+  <text x="342" y="175" class="s" text-anchor="middle">questions with options</text>
   <text x="342" y="192" class="s" text-anchor="middle">trade / loan quote: Sign</text>
   <text x="342" y="209" class="s" text-anchor="middle">result + tx link</text>
   <text x="342" y="232" class="em" text-anchor="middle">Locked until linked</text>
@@ -64,8 +64,9 @@
   <text x="566" y="366" class="t">③ Quote: on-chain order, not yet executed</text>
   <text x="566" y="384" class="t">④ Sign: the user clicks Sign or Cancel; the LLM cannot</text>
   <text x="566" y="402" class="t">⑤ Settle: check link and policy again, sign, execute</text>
-  <text x="566" y="418" class="s">Up to 6 LLM turns. Swaps: no trade, reply with two orders.</text>
-  <text x="566" y="434" class="s">The LLM never receives API credentials or signer keys.</text>
+  <text x="566" y="416" class="em">Unclear request: asks, with options to click (clarify.ts)</text>
+  <text x="566" y="430" class="s">Up to 6 LLM turns. Swaps: no trade, reply with two orders.</text>
+  <text x="566" y="444" class="s">The LLM never receives API credentials or signer keys.</text>
   <rect x="24" y="394" width="406" height="98" rx="8" class="box ag"/>
   <text x="38" y="416" class="h">NEAR AI Cloud · docs.near.ai</text>
   <text x="38" y="434" class="t">OpenAI-compatible chat completions, inside TEEs</text>

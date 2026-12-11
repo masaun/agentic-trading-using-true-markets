@@ -57,6 +57,7 @@ For what the app does, its [architecture diagram](../README.md#architecture), su
   - [Portfolio page](#portfolio-page)
   - [History page](#history-page)
 - [Agent skill & CLI](#agent-skill--cli)
+  - [Unclear requests](#unclear-requests)
 - [Code map (`app/src`)](#code-map-appsrc)
 - [Security notes](#security-notes)
 - [Test status](#test-status)
@@ -537,7 +538,7 @@ User-facing description and diagrams: [root README](../README.md#the-three-flows
 | Answer | [index.ts](src/app/api/agent/index.ts) matches yes or no **before** the LLM is called. Any other message drops the question |
 | Run | The stored command runs again with `ctx.approved`, so every check is repeated. A command line cannot set `ctx.approved` |
 | Risky borrow | The approval carries the health factor shown. If it has since fallen by more than 0.02, the Agent asks again |
-| Model's own questions | A `{"ask":"…"}` reply is held as a `question` item, so the next message is read as its answer |
+| Open questions | Not yes/no: see [Unclear requests](#unclear-requests) |
 | Outside the chat | The terminal CLI and `POST /api/agent/agent-skills` get the question as text and store nothing |
 
 ### Sign step
@@ -824,7 +825,7 @@ For production, consider serving logos through your own server and using license
 
 Each stage of an order (read → check → quote → sign → settle) is streamed under the user's message. Before any funds move, a quote card shows the action, asset, amount, chain/venue and expiry, with **Sign** and **Cancel**; the result is a table with the order id, asset, amount, status and transaction hash. Quotes are held in the database, encrypted, single use, bound to the user, and expire after 2 minutes. The LLM cannot sign: `confirm` is refused for the agent.
 
-The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act, `{"ask":"…"}` to ask the user and wait, or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
+The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act, `{"ask":"…","options":["…"]}` to ask the user and wait, or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
 
 | Limit per chat request | Value | Code |
 | --- | --- | --- |
@@ -836,6 +837,27 @@ The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and
 
 Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/cli/README.md). Skill files: [skill README](src/app/api/agent/agent-skills/README.md). Without `NEAR_AI_API_KEY` a local parser maps prompts to the same commands. Chain questions work the same way in both modes.
 
+### Unclear requests
+
+The Agent asks instead of guessing. An `options` event makes the chat show one button per answer; a click sends that answer as the user's next message, so it passes every usual check.
+
+| Who asks | When | Options | Code |
+| --- | --- | --- | --- |
+| Server, before the LLM | A withdrawal or move whose source, asset or amount is missing | Built from the True Markets balances (bStocks, USDC) and the Aave supplies, up to 8 | [clarify.ts](src/app/api/agent/clarify.ts) |
+| `trade` | No chain named | The chains that list the ticker (a `chains` event) | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| `trade` | The ticker is listed only under issuers' symbols | The same order with each listing, up to 8 | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| LLM | Anything else it cannot understand | Written by the model: up to 6, each up to 200 characters, shown in full on the button | [SKILL.md](src/app/api/agent/agent-skills/SKILL.md), [llm.ts](src/app/api/agent/llm.ts) (`parseOptions`) |
+| Local parser (no `NEAR_AI_API_KEY`) | It understands nothing in the prompt | A fixed list: balances, orders, loan position, policy, withdraw | [index.ts](src/app/api/agent/index.ts) (`STARTERS`) |
+
+| Detail | Behaviour |
+| --- | --- |
+| Memory | An open question from the server or the LLM is held as a `question` item (encrypted, one per user, 5 minutes), so a typed answer such as "from Aave" is read with the original request. The local parser reads only full orders |
+| While a question is open | The server's withdrawal check is skipped when the LLM is configured, so the model that asked reads the answer. A chain name also goes to the model unless an order is waiting for a chain |
+| Left to the LLM | A sentence with words the withdrawal check does not know, such as another destination or "How do I withdraw?" |
+| Nothing to offer | The Agent says it found nothing it can withdraw, and points to **Withdraw** in the wallet menu |
+| Balances unreadable | If the Aave markets cannot be loaded, the request goes on to the LLM. If only the Aave position fails, the question says so |
+| Funds | Asking is read-only. A clicked option still ends in a quote that needs **Sign** |
+
 ## Code map (`app/src`)
 
 | Path | Role |
@@ -843,7 +865,7 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 | `app/session.ts`, `app/api/auth/` | Signed session and sign-in cookies; `challenges.ts` (trusted origin, EIP-4361 message), `nonce`, `verify` |
 | `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, AssetPicker, AssetInfo, AssetLogo, AssetLabels, NewsPanel, TickerTape, Chat, ResultTable, Transaction (status and hash links), Discover, Lending, Portfolio, Panels (History), Policy, ConnectButton, `use*` data hooks, `wallet/` (EIP-6963 discovery, sign-in, total balance, account menu, deposit and withdraw dialogs, Base wallet link) |
 | `app/api/*/route.ts` | HTTP routes: `account`, `registry`, `auth/*`, `balances`, `funds/*`, `agent` (NDJSON stream), `agent/confirm`, `agent/agent-skills`, `lending`, `lending/confirm`, `policy`, `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `trending`, `markets`, `news`, `profile` |
-| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `pending.ts` (held quotes, chain questions, approval questions), `types.ts` |
+| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `clarify.ts` (questions for vague withdrawals), `pending.ts` (held quotes, chain questions, approval questions), `types.ts` |
 | `app/api/agent/agent-skills/` | [Agent Skill](https://agentskills.io): `SKILL.md`, `references/`, `route.ts` (`/api/agent/agent-skills`), `scripts/cli/` (`commands.ts`, `parse.ts`, `tmcli.mjs`) |
 | `app/api/lending/` | Lending on Aave V4: `aave.ts` (client), `service.ts` (`tmcli lend`, Sign step, page data), `route.ts` (`/api/lending`), `confirm/route.ts` |
 | `app/api/policy/` | `policy.ts` (rules and validation), `source.ts` (policy in force, page view), `onchain.ts` (registry reads and `setPolicy` calls), `usage.ts` (24-hour usage), `route.ts` (`/api/policy`) |
@@ -876,6 +898,7 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 | 2026-11-27 | A stand-in Gateway enforcing the published request rules; the contract on a local chain with Base's chain ID | Sizing and venue, each policy rule, 24-hour usage and paging, saving and reading on Base through a test wallet in a browser, refusal when Base is unreadable |
 | 2026-12-08 | The live Aave V4 API (read-only, a wallet with no position) | Base is listed; reserves, collateral factors and the plan for a deposit (approve, then supply) and an insufficient balance; the `preview` health-factor shape; chain detection in lending prompts. The production build compiled, and the two lending routes answer `401` without a session. The Lending page and the chat flow were not exercised in a browser |
 | 2026-12-10 | A script with stand-in wallet, Gateway, Aave and database modules, running the real agent (local parser) and lending code | The three flows; each approval question for a short balance, a high fee, an ambiguous withdraw and a risky or unchecked borrow; yes, no and a stale yes; refusal under 1.05 and when Aave says unsafe. Type check passed. Not run in a browser, with NEAR AI or with live funds |
+| 2026-12-11 | A script with stand-in Aave, balance and database modules, running the real withdrawal check and agent (local parser) | Which phrasings are asked about and which are not; the options offered for vague withdrawals; each offered option maps to the intended command. Type check passed. Not run in a browser or with NEAR AI |
 | 2026-11-28 | An in-memory PostgreSQL (PGlite) and a stand-in Gateway | Setup, migration, encryption, single use, locks, account creation, signing, withdrawal |
 
 | Not yet verified | Detail |

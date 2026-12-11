@@ -1,6 +1,7 @@
 import { execute, type CmdResult, type Ctx } from "./agent-skills/scripts/cli";
 import { chainAnswer, chainLabel } from "../truemarkets/chains";
 import type { StoredUser } from "../truemarkets/store";
+import { askWithdrawal, isComplete, readWithdrawal } from "./clarify";
 import { loadSkillPrompt, nearChat, parseHeuristic, parseTurn, type ChatMsg } from "./llm";
 import { saveQuestion, takeApproval, takeDraft, takeQuestion } from "./pending";
 import type { AgentEvent } from "./types";
@@ -13,6 +14,9 @@ const LLM_LABEL = `Understanding your request with ${LLM_NAME}`;
 const REVIEW_LABEL = `Reviewing the result with ${LLM_NAME}`;
 const QUOTE_READY = "Here is your quote. Review it and click Sign to execute, or Cancel.";
 const LOAN_QUOTE_READY = "Here is your loan quote. Review it and click Sign: your connected wallet will then confirm each Aave transaction on Base. Or Cancel.";
+const NOT_UNDERSTOOD = "I'm not sure what you mean. What would you like to do? Pick one below, or type an order such as “Buy $50 of SPY on Base”.";
+/** What the local parser offers when it understands nothing. Each is a message it can read. */
+const STARTERS = ["Show my balances", "Show my recent orders", "Show my loan position", "Show my trading policy", "Withdraw funds"];
 const MOVE_QUOTE_READY = "Here is your transfer quote (step 1). Review it and click Sign to move the tokens to your connected wallet, or Cancel.";
 
 /** The reply after a `lend` command that ran without the LLM. */
@@ -31,6 +35,8 @@ const awaitingUser = (r: CmdResult) => (r.data as { awaitingUser?: boolean } | u
  * Without NEAR_AI_API_KEY a local parser maps the prompt to the same CLI commands.
  * An order that names no chain stops at a "which chain?" question; the answer is matched here, without the LLM.
  * So is "yes" or "no" to a question that needs the user's approval (a risky borrow, for example).
+ * When the request is unclear, the Agent asks, with answers to click where it can, and runs nothing that moves funds.
+ * A withdrawal that does not say where from, what or how much is asked about here, without the LLM (see clarify.ts).
  */
 export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   const ctx: Ctx = { user, emit, prompt, tradesLeft: { n: 1 }, viaAgent: true };
@@ -55,12 +61,28 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   // The answer to "which chain?". Any other message abandons the waiting order.
   const draft = await takeDraft(user.userId);
   const answer = chainAnswer(prompt, draft?.chains);
-  if (answer) {
+  // With a question of the model's open, a chain name answers that question instead.
+  if (answer && (draft || !question)) {
     if (!draft) return emit({ type: "reply", text: "No order is waiting for a chain. Send the full order, e.g. “Buy $50 of AAPLC on Base”." });
     step("answer", "Reading your chain choice", "done", chainLabel(answer));
     const flag = draft.unit === "shares" ? "--shares" : "--usd";
     const r = await execute(["trade", draft.side, draft.symbol, flag, String(draft.amount)], { ...ctx, prompt: draft.prompt, chosenChain: answer });
     return emit({ type: "reply", text: r.ok && !awaitingUser(r) ? QUOTE_READY : r.text });
+  }
+
+  // An answer to the model's question is left to the model, which knows what was asked.
+  const withdrawal = !question || !process.env.NEAR_AI_API_KEY ? readWithdrawal(prompt) : undefined;
+  if (withdrawal && !isComplete(withdrawal)) {
+    // If the choices cannot be read, the usual path still handles the request.
+    const asked = await askWithdrawal(user, withdrawal).catch(() => undefined);
+    if (asked) {
+      step("clarify", "Checking where you can withdraw from", "done");
+      if (asked.options.length) {
+        await saveQuestion(user.userId, { prompt, question: asked.question });
+        emit({ type: "options", options: asked.options });
+      }
+      return emit({ type: "reply", text: asked.question });
+    }
   }
 
   if (!process.env.NEAR_AI_API_KEY) {
@@ -74,7 +96,10 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     const intent = parseHeuristic(prompt);
     if (intent.action !== "trade") {
       const line = localReadCommand(prompt);
-      if (!line) return emit({ type: "reply", text: intent.reply ?? "I can buy or sell stocks and ETFs." });
+      if (!line) {
+        emit({ type: "options", options: STARTERS.map((s) => ({ label: s, prompt: s })) });
+        return emit({ type: "reply", text: NOT_UNDERSTOOD });
+      }
       const r = await execute(line, ctx);
       return emit({ type: "reply", text: r.text });
     }
@@ -104,6 +129,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     step(`llm${turn}`, turn ? REVIEW_LABEL : LLM_LABEL, "done");
     if ("ask" in t) {
       await saveQuestion(user.userId, { prompt: ctx.prompt ?? prompt, question: t.ask });
+      if (t.options.length) emit({ type: "options", options: t.options.map((o) => ({ label: o, prompt: o })) });
       return emit({ type: "reply", text: t.ask });
     }
     if ("reply" in t) {

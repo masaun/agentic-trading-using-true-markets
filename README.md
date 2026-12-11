@@ -29,6 +29,11 @@
 
 <br>
 
+- **The Agent asks instead of guessing** - when it cannot understand a prompt:
+   - It asks in the chat box, with [options to click](#when-your-request-is-unclear) where it can. For example, "Withdraw funds" does not say whether the money is in the True Markets wallet or on Aave, so the Agent asks which.
+
+<br>
+
 - **Lend and borrow against bStocks** - thanks to [Aave V4](https://aave.com/docs/aave-v4/getting-started/typescript) and [Coinbase Tokenized Stocks](https://docs.base.org/sdks/tokenized-stocks/overview) (bStocks):
    - From the `Lending` page, the AI Trading Agent puts a bStock to work in **three flows**, each started by its own prompt in the chat box: **(1) move** it from the True Markets wallet to the connected wallet, **(2) lend** it to Aave V4 as collateral, **(3) borrow** USDC against it. It also repays USDC and withdraws collateral.
    - **The Agent asks before it takes a risk**: a borrow that comes close to liquidation, or anything it is unsure about, waits for your "yes" in the chat box.
@@ -46,6 +51,7 @@
 - [How True Markets's API is used](#how-true-marketss-api-is-used)
 - [How NEAR AI is used](#how-near-ai-is-used)
 - [Choosing a chain](#choosing-a-chain)
+- [When your request is unclear](#when-your-request-is-unclear)
 - [Order sizing and swaps](#order-sizing-and-swaps)
 - [Trading policy](#trading-policy)
 - [Lending and borrowing](#lending-and-borrowing)
@@ -76,7 +82,7 @@
 
 | Step | What happens |
 | --- | --- |
-| 1 **Read** | NEAR AI, which has read the agent skill, turns the prompt into a `tmcli trade` command |
+| 1 **Read** | NEAR AI, which has read the agent skill, turns the prompt into a `tmcli trade` command. If the prompt is [unclear](#when-your-request-is-unclear), the AI Trading Agent asks |
 | 2 **Check** | Risk limits, wallet link, trading policy, catalog and chain. If the prompt names [no chain](#choosing-a-chain), the AI Trading Agent asks |
 | 3 **Quote** | An on-chain Gateway order, not yet executed, with **Sign** / **Cancel** |
 | 4 **Sign** | The user clicks a button. The LLM cannot |
@@ -92,7 +98,7 @@
 | --- | --- |
 | Browser (Next.js UI) | **Policy**, **Trade** (price chart, news, chat), **Discover**, **Lending** (Aave V4 position and chat), **Portfolio** and **History**; wallet sign-in, total balance, deposits and withdrawals. The connected wallet sends the Aave transactions |
 | Next.js server | Route handlers, sign-in, the True Markets client and all policy checks. Writes no files: its state is in the database |
-| Internal AI Trading Agent | NEAR AI reads `SKILL.md` and drives the platform with `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying |
+| Internal AI Trading Agent | NEAR AI reads `SKILL.md` and drives the platform with `tmcli` commands, reading each result (up to 6 turns, 4,096 output tokens each) before replying. [Asks](#when-your-request-is-unclear), with options, when a request is unclear |
 | Agent Skill + `tmcli` | [Agent Skill](https://agentskills.io) and CLI, also callable from a terminal or an external agent |
 | NEAR AI Cloud | Confidential (TEE), OpenAI-compatible inference ([details](#how-near-ai-is-used)) |
 | True Markets | Accounts and wallets, assets, quotes, orders, execution, balances and market data ([details](#how-true-marketss-api-is-used)) |
@@ -283,6 +289,33 @@ Every buy or sell in the chat runs on a mainnet chain you chose:
 
 Nothing is ordered until you answer, and the quote still needs **Sign**. How it works: [app/README.md](app/README.md#chain-selection).
 
+## When your request is unclear
+
+The AI Trading Agent does not guess. It asks in the chat box, shows the possible answers as buttons where it can, and moves nothing until you answer. You can also type your own answer.
+
+| You say | What is unclear | The options offered |
+| --- | --- | --- |
+| "Withdraw funds" / "Move funds to connected wallet" | From where, which asset, how much | One per balance: each bStock or USDC in your **True Markets wallet**, and each bStock you can withdraw from **Aave V4** |
+| "Withdraw 2 TSLAC" | From where | "2 TSLAC" from the True Markets wallet or from Aave, whichever hold it |
+| "Withdraw from Aave" | Which asset, how much | "all" of each bStock you can withdraw from Aave |
+| "Buy $50 of SPY" | [Which chain](#choosing-a-chain) | Each chain that lists the ticker |
+| "Buy $50 of AAPL", listed only as `AAPLC`, `AAPLX`, … | Which token | The same order with each listed symbol |
+| Anything else the AI model cannot understand | Whatever is missing | Options written by the model, when the possible answers are known; otherwise an open question |
+
+```mermaid
+flowchart TD
+  P["Your prompt"] --> W{"A withdrawal with the source,<br/>asset or amount missing?"}
+  W -- yes --> B["Server reads your balances<br/>(True Markets wallet + Aave V4)"]
+  B --> O["Question + one button per choice"]
+  W -- no --> L{"Does the AI model<br/>understand it?"}
+  L -- no --> Q["Question + buttons<br/>where the answers are known"]
+  L -- yes --> C["Runs the command<br/>(any funds move needs Sign)"]
+  O -- "click or type" --> P
+  Q -- "click or type" --> P
+```
+
+Both wallets send to your connected wallet, which is why "Move funds to connected wallet" is still a question. Naming the asset with that destination ("Move 0.5 NVDAC to my connected wallet") means the True Markets wallet. Assets the Agent cannot move, such as ETH, are withdrawn from the [wallet menu](#wallets-funds-and-the-chat-lock).
+
 ## Order sizing and swaps
 
 The app places **on-chain spot market orders** only. The Gateway sizes a buy in dollars and a sell in tokens, so the app converts the other two forms with a Gateway quote and shows both figures before you sign.
@@ -374,7 +407,7 @@ The Agent asks in the chat box and waits (5 minutes) for **Yes** or **No**. Noth
 | **Flow 2:** the connected wallet is short by 5% or less (usually the transfer fee) | Lend what it holds instead? | Quotes that deposit |
 | **Flow 2:** the connected wallet is short by more | First move the rest (flow 1)? | Quotes the transfer |
 | "Withdraw", with nothing on Aave but tokens in the True Markets wallet | Did you mean move them to your connected wallet? | Quotes the transfer |
-| The request is unclear to the AI model (for example "Withdraw 1 TSLAC": from where?) | An open question | Your answer is read together with your first request |
+| The request is [unclear](#when-your-request-is-unclear) (for example "Withdraw 1 TSLAC": from where?) | A question with options, instead of Yes / No | Click an option or type your answer |
 
 The server matches your yes or no itself. The AI model cannot approve anything.
 

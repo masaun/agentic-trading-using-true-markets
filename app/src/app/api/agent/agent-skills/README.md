@@ -18,7 +18,7 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 ## How the internal agent uses it
 
 1. [../index.ts](../index.ts) loads `SKILL.md` (frontmatter stripped) and the live `help` output generated from `scripts/cli/commands.ts` into the NEAR AI system prompt.
-2. The model replies with JSON: `{"command":"…"}`, `{"ask":"…"}` (a question it waits on) or `{"reply":"…"}`. Each turn has up to 4,096 output tokens, reasoning included; an empty answer ends the run with an error ([../llm.ts](../llm.ts)).
+2. The model replies with JSON: `{"command":"…"}`, `{"ask":"…","options":["…"]}` (a question it waits on; the chat shows each option as a button) or `{"reply":"…"}`. Each turn has up to 4,096 output tokens, reasoning included; an empty answer ends the run with an error ([../llm.ts](../llm.ts)).
 3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns. A `trade` that has to ask for a chain or an exact symbol ends the run.
 4. The model can pull `references/*.md` on demand with the `skill` command (progressive disclosure).
 
@@ -34,6 +34,7 @@ The commands enforce these (swaps excepted), whoever the caller is. The full rul
 | Trading policy | Checked at `trade` and again at `confirm`. A refusal ends trading for that run. The `policy` command is read-only | [Trading policy](../../../../../README.md#trading-policy) |
 | Lending | Three separate flows: `lend transfer` (True Markets → connected wallet), `lend deposit`, `lend borrow`. These, `withdraw` and `repay` only quote, and are signed in the web app, so `confirm` does not apply. Base only and bStocks only | [Lending and borrowing](../../../../../README.md#lending-and-borrowing) |
 | Approval | A risky borrow, a high fee, a short balance or an unchecked health factor makes the CLI ask. Only the user's "yes" in the chat continues; the LLM cannot give it | [Approval questions](../../../../../README.md#approval-questions) |
+| Unclear requests | The model asks, with options where it can. A withdrawal that does not say where from, what or how much is asked about by the server before the model is called | [Unclear requests](../../../../../README.md#unclear-requests) |
 | Swaps | None. Instructions in `SKILL.md`, not a check in the CLI: the model runs no `trade` and replies with two orders. The offline parser does not apply them | [Swaps](../../../../../README.md#swaps) |
 
 ## Reference

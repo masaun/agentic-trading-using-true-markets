@@ -218,7 +218,17 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       }
       const text = `${symbol} is not listed under that symbol. It is listed as: ${variants.join(", ")}. Send the order again with the one you want. Nothing has been ordered.`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed as: ${variants.join(", ")}`);
-      return ctx.viaAgent ? { ok: true, data: { awaitingUser: true, symbol, variants }, text } : fail(text);
+      if (!ctx.viaAgent) return fail(text);
+      // One click sends the same order with the listed symbol, on its chain.
+      const size = unit === "usd" ? `$${amount} of` : `${amount} shares of`;
+      emit({
+        type: "options",
+        options: onChainAssets.filter((a) => underlying(a.symbol.toUpperCase(), a.issuer) === symbol).slice(0, 8).map((a) => {
+          const prompt = `${side === "buy" ? "Buy" : "Sell"} ${size} ${a.symbol} on ${chainLabel(a.chain)}`;
+          return { label: prompt, prompt };
+        }),
+      });
+      return { ok: true, data: { awaitingUser: true, symbol, variants }, text };
     }
     const under = underlying(symbol, catalog[0].issuer);
     // A listing without an asset class is crypto (the Gateway's rule).
