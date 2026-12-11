@@ -9,8 +9,10 @@ Each step is its own order, quote and **Sign**.
 | Step | Command | What moves | Who signs after **Sign** |
 | --- | --- | --- | --- |
 | 1. Move | `lend transfer SYMBOL AMOUNT\|all` | bStock: True Markets wallet → connected wallet | The server, through the Gateway |
-| 2. Lend | `lend deposit SYMBOL AMOUNT` | bStock: connected wallet → Aave, as collateral | The connected wallet |
+| 2. Lend | `lend deposit SYMBOL AMOUNT\|all` | bStock: connected wallet → Aave, as collateral | The connected wallet |
 | 3. Borrow | `lend borrow USDC AMOUNT` | USDC: Aave → connected wallet | The connected wallet |
+
+`lend deposit SYMBOL all` lends the connected wallet's whole balance, read on-chain when the quote is made. Tokens still in the True Markets wallet are not included.
 
 The True Markets Gateway signs trades and token transfers only, never a contract call. That is why step 1 exists.
 
@@ -35,6 +37,7 @@ It asks in the chat and waits for "yes" or "no" (5 minutes). The server reads th
 | True Markets wallet holds less than asked | Move all it holds instead? | Quotes that transfer |
 | Connected wallet is short by 5% or less (usually the fee) | Lend what it holds instead? | Quotes that deposit |
 | Connected wallet is short by more | Move the rest first? | Quotes the transfer |
+| "Lend all" with nothing in the connected wallet, but tokens in True Markets | Move them there first? | Quotes the transfer |
 | "Withdraw" with nothing on Aave, but tokens in True Markets | Did you mean move them? | Quotes the transfer |
 
 ## Rules the CLI enforces

@@ -31,7 +31,7 @@ Run `help` for the live list (it is generated from the CLI source, so it is alwa
 | Command | Purpose |
 | --- | --- |
 | `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--chain NAME\|ID] [--dry-run]` | Reads, checks and **quotes** an on-chain market order on the chain the user chose, or asks the user which chain. It does **not** execute: the user must click **Sign** in the chat |
-| `lend <markets\|positions\|transfer SYMBOL AMOUNT\|all\|deposit SYMBOL AMOUNT\|withdraw SYMBOL AMOUNT\|all\|borrow USDC AMOUNT\|repay USDC AMOUNT\|all>` | Lending and borrowing against bStocks on **Aave V4, Base mainnet only**. `markets` and `positions` read. The other five **quote** an action that the user signs. See **Lending and borrowing** below |
+| `lend <markets\|positions\|transfer SYMBOL AMOUNT\|all\|deposit SYMBOL AMOUNT\|all\|withdraw SYMBOL AMOUNT\|all\|borrow USDC AMOUNT\|repay USDC AMOUNT\|all>` | Lending and borrowing against bStocks on **Aave V4, Base mainnet only**. `markets` and `positions` read. The other five **quote** an action that the user signs. See **Lending and borrowing** below |
 | `balances` | Wallet balances |
 | `policy` | The user's trading policy and the last 24 hours' use (read-only) |
 | `account` | User ID and Solana/EVM wallet addresses |
@@ -71,7 +71,7 @@ It takes **three separate orders**. Run only the one the user asked for.
 - **USDC is the only borrowable asset.** Collateral is always a bStock. If there is too little collateral, the CLI asks the user what to lend. Relay it and stop.
 - **Approvals.** For a dangerous borrow, a high transfer fee, too small a balance, or a health factor it could not check, the CLI asks the user and stops. Only the user's own "yes" in the chat continues. You cannot approve, and you must not retry.
 - **One quote per request.** `lend transfer|deposit|withdraw|borrow|repay` returns "Quote ready" and stops: the user clicks **Sign**. You cannot sign. Never say it was done.
-- **Amounts** are in tokens (`lend deposit TSLAC 2`) or USDC (`lend borrow USDC 100`). Copy the user's number exactly. Never guess or round it. `all` is accepted for `transfer`, `repay` and `withdraw`.
+- **Amounts** are in tokens (`lend deposit TSLAC 2`) or USDC (`lend borrow USDC 100`). Copy the user's number exactly. Never guess or round it. `all` is accepted for `transfer`, `deposit`, `withdraw` and `repay`. When the user says all, everything, the whole balance or max ("lend all my NVDAC"), pass `all`: never ask how many, and never work out the number yourself. For `deposit`, `all` means everything in the connected wallet.
 - A reply starting `Not done:` is final for this request: report the reason. Never retry with a smaller amount, another asset or another chain.
 - Warn briefly that borrowing can lead to liquidation. No investment advice.
 
@@ -142,6 +142,8 @@ User: *Sell 2 shares of NVIDIA for Tesla on Base* → `{"command":"assets NVDA -
 User: *Withdraw 2 TSLAC from my True Markets wallet* → `{"command":"lend transfer TSLAC 2"}` → `{"reply":"Here is your transfer quote. Review it and click Sign."}`
 
 User: *Lend 2 TSLAC* → `{"command":"lend deposit TSLAC 2"}` → `{"reply":"Here is your loan quote. Review it and click Sign. Your connected wallet will confirm each Aave transaction on Base."}`
+
+User: *Lend all amount of NVDAC from my connected wallet to Aave V4* → `{"command":"lend deposit NVDAC all"}` → `{"reply":"Here is your loan quote for all the NVDAC in your connected wallet. Review it and click Sign."}`
 
 User: *Withdraw 2 TSLAC* → `{"ask":"Do you mean moving 2 TSLAC from your True Markets wallet to your connected wallet, or taking 2 TSLAC of collateral back from Aave?"}`
 

@@ -505,7 +505,7 @@ bStocks (Coinbase tokenized stocks) as collateral and USDC as the loan, on Aave 
 | Flow | Command | Quote holds | After **Sign** |
 | --- | --- | --- | --- |
 | 1. Move | `lend transfer SYMBOL AMOUNT\|all` | The prepared Gateway transfer | The server signs and executes it, then waits up to 60 seconds for the balance (`settleTransfer`) |
-| 2. Lend | `lend deposit SYMBOL AMOUNT` | Symbol and amount | The connected wallet sends approve, then supply. Nothing is moved from the True Markets wallet |
+| 2. Lend | `lend deposit SYMBOL AMOUNT\|all` | Symbol and amount, or `all` for the connected wallet's whole balance | The connected wallet sends approve, then supply. Nothing is moved from the True Markets wallet |
 | 3. Borrow | `lend borrow USDC AMOUNT` | Amount, and the health factor the user approved, if any | The connected wallet sends the borrow |
 
 User-facing description and diagrams: [root README](../README.md#the-three-flows).

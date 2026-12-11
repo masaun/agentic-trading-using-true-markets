@@ -150,8 +150,9 @@ function localLendCommand(prompt: string): string | null {
   // Step 1 names a wallet: "move/withdraw/send 1 TSLAC to my connected wallet", "… from True Markets".
   let m = prompt.match(/\b(?:move|send|transfer|withdraw)\s+(all|[\d.,]+)\s*(?:shares?\s+(?:of\s+)?|of\s+)?([A-Za-z]{2,6})\b/i);
   if (m && /connected wallet|my wallet|true ?markets|gateway/i.test(prompt) && !/aave|collateral/i.test(prompt)) return `lend transfer ${m[2].toUpperCase()} ${num(m[1].toLowerCase())}`;
-  m = prompt.match(/\b(?:deposit|supply|lend|collateralize)\s+\$?([\d.,]+)\s*(?:shares?\s+(?:of\s+)?)?([A-Za-z]{2,6})\b/i);
-  if (m) return `lend deposit ${m[2].toUpperCase()} ${num(m[1])}`;
+  // "lend 2 TSLAC", "lend all NVDAC", "lend all of my NVDAC", "lend all amount of NVDAC".
+  m = prompt.match(/\b(?:deposit|supply|lend|collateralize)\s+(all|\$?[\d.,]+)\s*(?:(?:the\s+)?(?:amount|balance)\s+)?(?:of\s+)?(?:(?:my|the)\s+)?(?:shares?\s+(?:of\s+)?)?([A-Za-z]{2,6})\b/i);
+  if (m) return `lend deposit ${m[2].toUpperCase()} ${num(m[1].replace("$", "").toLowerCase())}`;
   m = prompt.match(/\bborrow\s+\$?([\d.,]+)\s*(?:usdc|usd|dollars?)?/i);
   if (m) return `lend borrow USDC ${num(m[1])}`;
   m = prompt.match(/\brepay\s+(all|\$?[\d.,]+)/i);

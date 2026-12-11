@@ -103,9 +103,13 @@ export interface Holding {
   tmAssetId?: string;
 }
 
-async function walletBalance(token: Address, owner: Address, decimals: number): Promise<number> {
+async function walletBalanceText(token: Address, owner: Address, decimals: number): Promise<string> {
   const raw = await baseClient().readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [owner] });
-  return Number(formatUnits(raw, decimals));
+  return formatUnits(raw, decimals);
+}
+
+async function walletBalance(token: Address, owner: Address, decimals: number): Promise<number> {
+  return Number(await walletBalanceText(token, owner, decimals));
 }
 
 /** What the user holds of each market's token, in both wallets. A balance that cannot be read counts as zero. */
@@ -222,6 +226,8 @@ interface PendingLend {
   action: LendAction;
   symbol: string;
   amount: string;
+  /** Repay or withdraw everything: Aave works out the exact figure when the transaction runs. */
+  max?: boolean;
   move?: Move;
   /** The health factor under the floor that the user approved in the chat. */
   acceptedHealth?: number;
@@ -247,7 +253,7 @@ const stepper = (emit: Ctx["emit"]) => {
 export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   const sub = p.positionals[0];
   if (!sub || (sub !== "markets" && sub !== "positions" && !ACTIONS.includes(sub as LendAction))) {
-    return fail("Usage: lend <markets | positions | transfer SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>");
+    return fail("Usage: lend <markets | positions | transfer SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT|all | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>");
   }
   const { user, emit } = ctx;
   const { step, failAll } = stepper(emit);
@@ -284,6 +290,11 @@ export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     let amount: string;
     if (all && action === "repay") amount = plain(position.borrows.find((b) => b.symbol === market.symbol)?.amount ?? 0, market.decimals, true);
     else if (all && action === "withdraw") amount = plain(position.supplies.find((s) => s.symbol === market.symbol)?.withdrawable ?? 0, market.decimals);
+    else if (all && action === "deposit") {
+      // Aave's supply takes an exact figure only, so "all" is the connected wallet's balance, to the last unit.
+      amount = await walletBalanceText(market.token, evmWallet(user), market.decimals).catch(() => refuse("Your connected wallet's balance could not be read. Try again in a moment."));
+      if (!(Number(amount) > 0)) return await nothingToDeposit(ctx, market);
+    }
     else if (!rawAmount) return ask(`How much ${market.symbol.toUpperCase()} should I ${action === "deposit" ? "lend" : action}? Reply with the full order, for example “${action === "deposit" ? "Lend 1" : action === "borrow" ? "Borrow 50" : action === "repay" ? "Repay 50" : "Withdraw 1"} ${market.symbol.toUpperCase()}${action === "withdraw" ? " from Aave" : ""}”.`);
     else amount = amountArg(rawAmount, market.decimals);
     const n = Number(amount);
@@ -308,7 +319,9 @@ export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       const [h] = await holdings(user, [market]);
       const have = await walletBalance(market.token, evmWallet(user), market.decimals).catch(() => refuse("Your connected wallet's balance could not be read. Try again in a moment."));
       if (have + 1e-9 < n) return await shortForDeposit(ctx, h, have, amount);
-      rows.push(["From", "your connected wallet"], ["Collateral factor", pct(market.collateralFactor)], ["Supply APY", pct(market.supplyApy)]);
+      rows.push(["From", all ? "your connected wallet (its whole balance)" : "your connected wallet"]);
+      if (all && h.tm > 0) rows.push(["Not included", `${qtyText(h.tm)} ${market.symbol} in your True Markets wallet`]);
+      rows.push(["Collateral factor", pct(market.collateralFactor)], ["Supply APY", pct(market.supplyApy)]);
     }
 
     if (action === "borrow") {
@@ -371,7 +384,9 @@ export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     if (move) rows.push(["First", `Move ${move.qty} ${market.symbol} from your True Markets wallet to your connected wallet${move.fee && Number(move.fee) > 0 ? ` (fee ${move.fee})` : ""}`]);
     rows.push(["Then", `Your connected wallet signs each Aave transaction (approve if needed, then ${action === "deposit" ? "supply" : action})`]);
 
-    return await emitQuote(ctx, { action, symbol: market.symbol, amount, move, acceptedHealth }, rows);
+    // With debt left, "withdraw all" means only what is free to withdraw, so it stays an exact amount.
+    const max = all && (action === "repay" || (action === "withdraw" && position.debtUsd <= 0));
+    return await emitQuote(ctx, { action, symbol: market.symbol, amount, max, move, acceptedHealth }, rows);
   } catch (e: any) {
     failAll(e.message);
     return fail(e instanceof Refusal || e instanceof AaveError ? `Not done: ${e.message}` : `Not done: ${readableError(e)}`);
@@ -379,7 +394,7 @@ export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
 }
 
 /** Holds the action until the user signs, and shows its quote card. One per request. */
-async function emitQuote(ctx: Ctx, item: Pick<PendingLend, "action" | "symbol" | "amount" | "move" | "acceptedHealth">, rows: [string, string][]): Promise<CmdResult> {
+async function emitQuote(ctx: Ctx, item: Pick<PendingLend, "action" | "symbol" | "amount" | "max" | "move" | "acceptedHealth">, rows: [string, string][]): Promise<CmdResult> {
   if (ctx.tradesLeft.n <= 0) refuse("Only one trade or loan action may be quoted per request.");
   ctx.tradesLeft.n--;
   const { action, symbol, amount } = item;
@@ -450,6 +465,14 @@ async function shortForDeposit(ctx: Ctx, h: Holding, have: number, amount: strin
   }
   refuse(`You hold no ${symbol} in either wallet on Base.`);
   return fail("");
+}
+
+/** "Lend all" with an empty connected wallet: offers to move the tokens there first, if True Markets holds any. */
+async function nothingToDeposit(ctx: Ctx, market: Market): Promise<CmdResult> {
+  const symbol = market.symbol.toUpperCase();
+  const [h] = await holdings(ctx.user, [market]);
+  if (h.tm <= 0) refuse(`You hold no ${symbol} in either wallet on Base.`);
+  return askApproval(ctx, `Your connected wallet holds no ${symbol}, but your True Markets wallet holds ${qtyText(h.tm)}. First move all of it to your connected wallet (step 1)? After it arrives, ask me to lend it.`, ["lend", "transfer", symbol, "all"]);
 }
 
 /** The health factor after the action, refused when it is under the floor or cannot be simulated. */
@@ -560,7 +583,7 @@ export async function settleLend(user: StoredUser, quoteId: string, decision: "s
     step("build", "Preparing the Aave V4 transactions", "running");
     let txs: Tx[];
     try {
-      txs = await buildTxs(item.action, market, evmWallet(user), item.amount);
+      txs = await buildTxs(item.action, market, evmWallet(user), item.amount, item.max);
     } catch (e) {
       if (e instanceof InsufficientBalance) throw new Error(`Your connected wallet holds ${fmt(e.available, 8)} ${item.symbol}, but ${fmt(e.required, 8)} is needed.`);
       throw e;

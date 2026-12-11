@@ -186,13 +186,24 @@ function flatten(plan: any, label: string): Tx[] {
 
 const tx = (t: any, label: string): Tx => ({ to: t.to, data: t.data, value: String(t.value ?? 0), chainId: Number(t.chainId), label });
 
+/**
+ * The `amount` input, which Aave shapes differently per action: supply and borrow take a plain number, withdraw and
+ * repay take `{ exact }` or `{ max: true }` (everything, including interest accrued up to the transaction).
+ */
+function amountInput(action: Action, amount: string, max = false): any {
+  const exactOrMax = max ? { max: true } : { exact: bigDecimal(amount) };
+  if (action === "withdraw") return { erc20: exactOrMax };
+  if (action === "repay") return { erc20: { value: exactOrMax } };
+  return { erc20: { value: bigDecimal(amount) } };
+}
+
 /** Builds the transactions for one action. `sender` is the connected wallet. */
-export async function buildTxs(action: Action, market: Market, sender: Address, amount: string): Promise<Tx[]> {
+export async function buildTxs(action: Action, market: Market, sender: Address, amount: string, max = false): Promise<Tx[]> {
   const base = { sender: evmAddress(sender), reserve: market.reserveId } as any;
-  const amt = { erc20: { value: bigDecimal(amount) } } as any;
+  const amt = amountInput(action, amount, max);
   switch (action) {
     case "deposit":
-      return flatten(unwrap(await supply(aave(), { ...base, amount: amt, enableCollateral: true }), "preparing the deposit"), `Deposit ${market.symbol}`);
+      return flatten(unwrap(await supply(aave(), { ...base, amount: amt, useAsCollateral: true } as any), "preparing the deposit"), `Deposit ${market.symbol}`);
     case "withdraw":
       return flatten(unwrap(await withdraw(aave(), { ...base, amount: amt }), "preparing the withdrawal"), `Withdraw ${market.symbol}`);
     case "borrow":
@@ -207,7 +218,7 @@ export async function buildTxs(action: Action, market: Market, sender: Address, 
  * Throws when Aave says the action is unsafe (its health factor would drop below 1) or gives no answer.
  */
 export async function previewHealth(action: Action, market: Market, sender: Address, amount: string): Promise<number | null> {
-  const base = { sender: evmAddress(sender), reserve: market.reserveId, amount: { erc20: { value: bigDecimal(amount) } } } as any;
+  const base = { sender: evmAddress(sender), reserve: market.reserveId, amount: amountInput(action, amount) } as any;
   const key = action === "deposit" ? "supply" : action;
   const r = unwrap(await preview(aave(), { action: { [key]: base } } as any), "simulating the position") as any;
   const h = r?.healthFactor;
