@@ -16,6 +16,8 @@ const aave = () => (client ??= AaveClient.create());
 
 /** What the Aave API said when it refused or failed. */
 export class AaveError extends Error {}
+/** Aave simulated the action and says it is unsafe, as opposed to not being able to answer. */
+export class UnsafeAction extends AaveError {}
 
 const text = (e: unknown) => (e instanceof Error ? e.message : typeof e === "string" ? e : (e as { name?: string })?.name ?? "unknown error");
 
@@ -210,7 +212,7 @@ export async function previewHealth(action: Action, market: Market, sender: Addr
   const r = unwrap(await preview(aave(), { action: { [key]: base } } as any), "simulating the position") as any;
   const h = r?.healthFactor;
   if (!h) throw new AaveError("Aave gave no health factor for this action");
-  if (h.__typename === "HealthFactorError") throw new AaveError(h.reason ?? "this would put the position at risk of liquidation");
+  if (h.__typename === "HealthFactorError") throw new UnsafeAction(h.reason ?? "this would put the position at risk of liquidation");
   if (h.after === null || h.after === undefined) return null;
   const n = num(h.after);
   // Aave reports a position with a tiny debt as a huge number: that is as good as none.

@@ -18,7 +18,7 @@ An [Agent Skill](https://agentskills.io) that teaches the internal agent how to 
 ## How the internal agent uses it
 
 1. [../index.ts](../index.ts) loads `SKILL.md` (frontmatter stripped) and the live `help` output generated from `scripts/cli/commands.ts` into the NEAR AI system prompt.
-2. The model replies with JSON: `{"command":"…"}` or `{"reply":"…"}`. Each turn has up to 4,096 output tokens, reasoning included; an empty answer ends the run with an error ([../llm.ts](../llm.ts)).
+2. The model replies with JSON: `{"command":"…"}`, `{"ask":"…"}` (a question it waits on) or `{"reply":"…"}`. Each turn has up to 4,096 output tokens, reasoning included; an empty answer ends the run with an error ([../llm.ts](../llm.ts)).
 3. Commands run in-process through the CLI registry; each result is fed back (as data, not instructions) for up to 6 turns. A `trade` that has to ask for a chain or an exact symbol ends the run.
 4. The model can pull `references/*.md` on demand with the `skill` command (progressive disclosure).
 
@@ -32,7 +32,8 @@ The commands enforce these (swaps excepted), whoever the caller is. The full rul
 | Chain | A chat order must name a chain, or the Agent asks and the run ends; the order is held for 5 minutes in the database. The terminal CLI and `POST /api/agent/agent-skills` never ask: without `--chain` they use the first listing the policy allows, with real funds once the quote is confirmed | [Chain selection](../../../../../README.md#chain-selection) |
 | Wallet link | With the registry on, `trade` and `confirm` refuse an unlinked or unreadable link, which ends trading for that run | [Where the link is checked](../../../../../README.md#where-the-link-is-checked) |
 | Trading policy | Checked at `trade` and again at `confirm`. A refusal ends trading for that run. The `policy` command is read-only | [Trading policy](../../../../../README.md#trading-policy) |
-| Lending | `lend deposit\|withdraw\|borrow\|repay` only quotes. Base only and bStocks only; a borrow without enough collateral asks what to deposit and quotes nothing; a health-factor floor applies. The connected wallet signs the Aave transactions in the web app, so `confirm` does not apply | [Lending and borrowing](../../../../../README.md#lending-and-borrowing) |
+| Lending | Three separate flows: `lend transfer` (True Markets → connected wallet), `lend deposit`, `lend borrow`. These, `withdraw` and `repay` only quote, and are signed in the web app, so `confirm` does not apply. Base only and bStocks only | [Lending and borrowing](../../../../../README.md#lending-and-borrowing) |
+| Approval | A risky borrow, a high fee, a short balance or an unchecked health factor makes the CLI ask. Only the user's "yes" in the chat continues; the LLM cannot give it | [Approval questions](../../../../../README.md#approval-questions) |
 | Swaps | None. Instructions in `SKILL.md`, not a check in the CLI: the model runs no `trade` and replies with two orders. The offline parser does not apply them | [Swaps](../../../../../README.md#swaps) |
 
 ## Reference

@@ -57,7 +57,7 @@ export default function Home() {
             </section>
             <section className="chat-pane">
               <Chat key={`lending-${account?.userId ?? "none"}`} account={account} walletConnected={!!address} onSymbol={setSymbol} onPolicy={() => setView("policy")}
-                examples={LENDING_EXAMPLES} placeholder="e.g. Deposit 1 TSLAC as collateral, then Borrow 50 USDC" onLendingDone={() => setLoanVersion((v) => v + 1)} />
+                examples={LENDING_EXAMPLES} placeholder="e.g. Move 1 TSLAC to my connected wallet" onLendingDone={() => setLoanVersion((v) => v + 1)} />
             </section>
           </>
         )}

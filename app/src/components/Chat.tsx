@@ -9,8 +9,8 @@ import RegistryLink from "./wallet/RegistryLink";
 import { sendCall, walletError, waitForReceipt } from "./wallet/evm";
 import { api, useWallet } from "./wallet/WalletContext";
 
-interface LendDone { action: LendQuote["action"]; symbol: string; amount: string; txs: TxLink[] }
-interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; lend?: LendQuote; lendDone?: LendDone; chains?: ChainOption[]; decided?: "signing" | "cancelled" | "done"; busy: boolean }
+interface LendDone { action: LendQuote["action"]; symbol: string; amount: string; txs: TxLink[]; next?: string }
+interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; lend?: LendQuote; lendDone?: LendDone; chains?: ChainOption[]; approval?: boolean; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
 const EXAMPLES = ["Buy $50 of SPY", "Buy 2 shares of NVDA", "Sell $25 of TSLA"];
 
@@ -78,6 +78,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
         else if (e.type === "result") patch(id, (t) => ({ ...t, result: e.result }));
         else if (e.type === "lend") patch(id, (t) => ({ ...t, lend: e.quote }));
         else if (e.type === "txs") txs = e;
+        else if (e.type === "approval") patch(id, (t) => ({ ...t, approval: true }));
         else if (e.type === "reply") patch(id, (t) => ({ ...t, reply: e.text }));
       }
     }
@@ -88,7 +89,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
     patch(id, (t) => ({ ...t, steps: t.steps.some((x) => x.id === s.id) ? t.steps.map((x) => (x.id === s.id ? s : x)) : [...t.steps, s] }));
 
   /** The connected wallet sends the Aave transactions one by one: the True Markets wallet cannot sign contract calls. */
-  async function sendLoanTxs(id: number, e: { action: LendQuote["action"]; symbol: string; amount: string; chain: EvmChain; txs: LendTx[] }) {
+  async function sendLoanTxs(id: number, e: { action: LendQuote["action"]; symbol: string; amount: string; chain: EvmChain; txs: LendTx[]; next?: string }) {
     if (!wallet || !address) throw new Error("Connect your wallet to sign the Aave transactions.");
     const sent: TxLink[] = [];
     for (const [i, tx] of e.txs.entries()) {
@@ -107,7 +108,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
         return;
       }
     }
-    patch(id, (t) => ({ ...t, lendDone: { action: e.action, symbol: e.symbol, amount: e.amount, txs: sent } }));
+    patch(id, (t) => ({ ...t, lendDone: { action: e.action, symbol: e.symbol, amount: e.amount, txs: sent, next: e.next } }));
   }
 
   /** Sign / Cancel on a loan quote. Sign: the server moves tokens if needed, then the connected wallet signs the Aave transactions. */
@@ -203,7 +204,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
               )}
               {t.lend && !t.lendDone && (
                 <div className="quote">
-                  <div className="quote-title">Loan quote · Aave V4 on Base · review before signing</div>
+                  <div className="quote-title">{t.lend.action === "transfer" ? "Transfer quote · True Markets wallet → connected wallet" : "Loan quote · Aave V4 on Base"} · review before signing</div>
                   <table className="result"><tbody>
                     {t.lend.rows.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}
                     <tr><th>Quote expires</th><td>{new Date(t.lend.expiresAt).toLocaleTimeString()}</td></tr>
@@ -215,7 +216,9 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
                     </div>
                   )}
                   {t.decided === "cancelled" && <div className="note">Cancelled. Nothing was executed.</div>}
-                  {!t.decided && <div className="note">⚠ Real transactions: Sign moves real funds, and your connected wallet will ask you to confirm each Aave transaction. Borrowing can lead to liquidation.</div>}
+                  {!t.decided && <div className="note">{t.lend.action === "transfer"
+                    ? "⚠ Real transaction: Sign moves real funds to your connected wallet."
+                    : "⚠ Real transactions: Sign moves real funds, and your connected wallet will ask you to confirm each Aave transaction. Borrowing can lead to liquidation."}</div>}
                 </div>
               )}
               {t.lendDone && (
@@ -226,6 +229,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
                     <tr><th>Amount</th><td>{t.lendDone.amount} {t.lendDone.symbol}</td></tr>
                     <tr><th>Transactions</th><td>{t.lendDone.txs.map((x) => <div key={x.hash} className="addr">{x.url ? <a href={x.url} target="_blank" rel="noreferrer noopener">{x.hash}</a> : x.hash}</div>)}</td></tr>
                   </tbody></table>
+                  {t.lendDone.next && !t.reply?.startsWith("The ") && <div className="note">{t.lendDone.next}</div>}
                 </div>
               )}
               {t.result && <ResultTable r={t.result} />}
@@ -238,6 +242,12 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
                       {c.label}{c.chainId !== undefined && ` · ${c.chainId}`}
                     </button>
                   ))}
+                </div>
+              )}
+              {/* Like a chain question, only the latest one can be answered. */}
+              {t.approval && !t.busy && i === turns.length - 1 && (
+                <div className="chips" role="group" aria-label="Approve or stop">
+                  {["Yes", "No"].map((a) => <button key={a} type="button" className="chip" disabled={!canPrompt || busy} onClick={() => send(a)}>{a}</button>)}
                 </div>
               )}
               {t.busy && t.steps.length === 0 && <div className="note">Agent is thinking…</div>}

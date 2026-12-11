@@ -56,3 +56,42 @@ export async function takeDraft(userId: string): Promise<ChainDraft | undefined>
   const d = await takePendingItem<ChainDraft>("chain", userId, userId);
   return d && d.expiresAt >= Date.now() ? d : undefined;
 }
+
+/** A yes/no question from the Agent, and the command that "yes" runs. */
+export interface Approval {
+  command: string[];
+  /** The request that led to the question. */
+  prompt: string;
+  /** The risk the user is asked to accept: a borrow's health factor, or a high transfer fee. */
+  accepts?: { health?: number; fee?: boolean };
+  expiresAt: number;
+}
+
+/** One per user: a newer question replaces the older one. */
+export async function saveApproval(userId: string, a: Omit<Approval, "expiresAt">) {
+  const expiresAt = Date.now() + DRAFT_TTL_MS;
+  await putPendingItem("approval", userId, userId, { ...a, expiresAt }, expiresAt);
+}
+
+/** Single use: the user's next message either answers the question or abandons it. */
+export async function takeApproval(userId: string): Promise<Approval | undefined> {
+  const a = await takePendingItem<Approval>("approval", userId, userId);
+  return a && a.expiresAt >= Date.now() ? a : undefined;
+}
+
+/** An open question the model asked, kept so that the user's next message is read as its answer. */
+export interface Question {
+  prompt: string;
+  question: string;
+  expiresAt: number;
+}
+
+export async function saveQuestion(userId: string, q: Omit<Question, "expiresAt">) {
+  const expiresAt = Date.now() + DRAFT_TTL_MS;
+  await putPendingItem("question", userId, userId, { ...q, expiresAt }, expiresAt);
+}
+
+export async function takeQuestion(userId: string): Promise<Question | undefined> {
+  const q = await takePendingItem<Question>("question", userId, userId);
+  return q && q.expiresAt >= Date.now() ? q : undefined;
+}

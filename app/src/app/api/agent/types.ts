@@ -48,7 +48,8 @@ export interface ChainOption {
 /** A loan action waiting for the user's decision. The rows are what the quote card shows. */
 export interface LendQuote {
   quoteId: string;
-  action: "deposit" | "withdraw" | "borrow" | "repay";
+  /** "transfer" moves tokens from the True Markets wallet to the connected wallet; the rest act on Aave. */
+  action: "transfer" | "deposit" | "withdraw" | "borrow" | "repay";
   symbol: string;
   amount: string;
   rows: [string, string][];
@@ -66,7 +67,9 @@ export interface LendTx {
 export type AgentEvent =
   | StepEvent
   | { type: "lend"; quote: LendQuote }
-  | { type: "txs"; quoteId: string; action: LendQuote["action"]; symbol: string; amount: string; chain: EvmChain; txs: LendTx[] }
+  | { type: "txs"; quoteId: string; action: LendQuote["action"]; symbol: string; amount: string; chain: EvmChain; txs: LendTx[]; next?: string }
+  /** The Agent asked a yes/no question and waits for the user's answer. */
+  | { type: "approval" }
   | { type: "chains"; options: ChainOption[] }
   | { type: "quote"; quote: TradeQuote }
   | { type: "result"; result: TradeResult }

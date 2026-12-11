@@ -2,31 +2,48 @@
 
 Aave V4 on **Base mainnet** lists Coinbase tokenized stocks (bStocks) as collateral and USDC as the one borrowable asset.
 
-## Commands
+## The three steps
+
+Each step is its own order, quote and **Sign**.
+
+| Step | Command | What moves | Who signs after **Sign** |
+| --- | --- | --- | --- |
+| 1. Move | `lend transfer SYMBOL AMOUNT\|all` | bStock: True Markets wallet → connected wallet | The server, through the Gateway |
+| 2. Lend | `lend deposit SYMBOL AMOUNT` | bStock: connected wallet → Aave, as collateral | The connected wallet |
+| 3. Borrow | `lend borrow USDC AMOUNT` | USDC: Aave → connected wallet | The connected wallet |
+
+The True Markets Gateway signs trades and token transfers only, never a contract call. That is why step 1 exists.
+
+## Other commands
 
 | Command | Effect | Needs the user's Sign |
 | --- | --- | --- |
 | `lend markets` | bStocks Aave accepts, max LTV, APYs, and what the user holds | No |
 | `lend positions` | Collateral, debt, borrowing power, health factor | No |
-| `lend deposit SYMBOL AMOUNT` | Supply a bStock and enable it as collateral | Yes |
-| `lend withdraw SYMBOL AMOUNT\|all` | Take collateral back | Yes |
-| `lend borrow USDC AMOUNT` | Borrow USDC | Yes |
-| `lend repay USDC AMOUNT\|all` | Repay USDC debt | Yes |
+| `lend withdraw SYMBOL AMOUNT\|all` | Take collateral back from Aave | Yes |
+| `lend repay USDC AMOUNT\|all` | Repay USDC debt (moves USDC from the True Markets wallet first if needed) | Yes |
+
+## When the Agent asks first
+
+It asks in the chat and waits for "yes" or "no" (5 minutes). The server reads the answer, not the model.
+
+| Situation | The question | On "yes" |
+| --- | --- | --- |
+| Borrow leaves the health factor between 1.05 and the floor | Borrow this risky amount? | Quotes the borrow |
+| Aave cannot simulate the borrow | Check again? | Runs the check again |
+| Transfer fee over 5% of the amount | Move it anyway? | Quotes the transfer |
+| True Markets wallet holds less than asked | Move all it holds instead? | Quotes that transfer |
+| Connected wallet is short by 5% or less (usually the fee) | Lend what it holds instead? | Quotes that deposit |
+| Connected wallet is short by more | Move the rest first? | Quotes the transfer |
+| "Withdraw" with nothing on Aave, but tokens in True Markets | Did you mean move them? | Quotes the transfer |
 
 ## Rules the CLI enforces
 
 1. **Base only.** Another chain in the prompt, or a stock Aave does not list, is refused. The reply names the bStocks the user holds on Base.
-2. **Collateral before borrowing.** With too little collateral, `lend borrow` asks the user which bStock and how much to deposit, and stops.
-3. **Health-factor floor.** A borrow or withdrawal that would leave the health factor under the floor (default 1.50, `LENDING_MIN_HEALTH_FACTOR`) is refused. Liquidation is at 1.00.
-4. **Policy and link.** The wallet link on Base, the pause switch, allowed chains and tickers, and the per-order dollar limit apply.
-5. **Paused reserves.** During a corporate action Aave pauses a reserve. The CLI says so.
-
-## Who signs
-
-The True Markets Gateway signs trades and token transfers only, never a contract call. So:
-
-1. The user clicks **Sign**.
-2. If the bStock (or USDC for a repayment) is in the True Markets wallet, the server signs a transfer to the user's connected wallet first.
-3. The connected wallet confirms each Aave transaction (approve, then supply, borrow, repay or withdraw).
+2. **Collateral before borrowing.** With too little collateral, `lend borrow` asks the user which bStock and how much to lend, and stops.
+3. **Health factor.** Liquidation is at 1.00. Under the floor (default 1.50, `LENDING_MIN_HEALTH_FACTOR`) a borrow needs approval and a withdrawal is refused. A borrow under 1.05, or one Aave calls unsafe, is refused even with approval.
+4. **Checked twice.** The health factor is read again at **Sign**. An approved risk may not have become worse by more than 0.02.
+5. **Policy and link.** The wallet link on Base, the pause switch, allowed chains and tickers, and the per-order dollar limit apply.
+6. **Paused reserves.** During a corporate action Aave pauses a reserve. The CLI says so.
 
 Borrowed USDC and withdrawn bStocks arrive in the connected wallet.

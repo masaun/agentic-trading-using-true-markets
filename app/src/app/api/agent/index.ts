@@ -2,7 +2,7 @@ import { execute, type CmdResult, type Ctx } from "./agent-skills/scripts/cli";
 import { chainAnswer, chainLabel } from "../truemarkets/chains";
 import type { StoredUser } from "../truemarkets/store";
 import { loadSkillPrompt, nearChat, parseHeuristic, parseTurn, type ChatMsg } from "./llm";
-import { takeDraft } from "./pending";
+import { saveQuestion, takeApproval, takeDraft, takeQuestion } from "./pending";
 import type { AgentEvent } from "./types";
 
 type Emit = (e: AgentEvent) => void;
@@ -13,6 +13,13 @@ const LLM_LABEL = `Understanding your request with ${LLM_NAME}`;
 const REVIEW_LABEL = `Reviewing the result with ${LLM_NAME}`;
 const QUOTE_READY = "Here is your quote. Review it and click Sign to execute, or Cancel.";
 const LOAN_QUOTE_READY = "Here is your loan quote. Review it and click Sign: your connected wallet will then confirm each Aave transaction on Base. Or Cancel.";
+const MOVE_QUOTE_READY = "Here is your transfer quote (step 1). Review it and click Sign to move the tokens to your connected wallet, or Cancel.";
+
+/** The reply after a `lend` command that ran without the LLM. */
+function loanReply(r: CmdResult): string {
+  const quoted = r.data as { awaitingUserSignature?: boolean; action?: string } | undefined;
+  return quoted?.awaitingUserSignature ? (quoted.action === "transfer" ? MOVE_QUOTE_READY : LOAN_QUOTE_READY) : r.text;
+}
 
 /** `trade` stopped to ask the user for a chain or an exact symbol. Only the user can answer, so the run ends there. */
 const awaitingUser = (r: CmdResult) => (r.data as { awaitingUser?: boolean } | undefined)?.awaitingUser === true;
@@ -23,11 +30,27 @@ const awaitingUser = (r: CmdResult) => (r.data as { awaitingUser?: boolean } | u
  * prompt -> NEAR AI -> {"command"} -> CLI (guardrails, Gateway, signing) -> result -> NEAR AI -> {"reply"}
  * Without NEAR_AI_API_KEY a local parser maps the prompt to the same CLI commands.
  * An order that names no chain stops at a "which chain?" question; the answer is matched here, without the LLM.
+ * So is "yes" or "no" to a question that needs the user's approval (a risky borrow, for example).
  */
 export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   const ctx: Ctx = { user, emit, prompt, tradesLeft: { n: 1 }, viaAgent: true };
   const step = (id: string, label: string, status: "running" | "done" | "error", detail?: string) =>
     emit({ type: "step", id, label, status, detail });
+
+  // The answer to a yes/no question. Any other message abandons what was waiting.
+  const [approval, question] = await Promise.all([takeApproval(user.userId), takeQuestion(user.userId)]);
+  const decision = yesNo(prompt);
+  if (approval && decision !== undefined) {
+    if (!decision) return emit({ type: "reply", text: "OK, I stopped. Nothing was executed." });
+    step("approval", "Reading your approval", "done", `tmcli ${approval.command.join(" ")}`);
+    const r = await execute(approval.command, { ...ctx, prompt: approval.prompt, approved: approval.accepts ?? {} });
+    return emit({ type: "reply", text: loanReply(r) });
+  }
+  if (!question && decision !== undefined) {
+    return emit({ type: "reply", text: "Nothing is waiting for your approval (a question expires after 5 minutes). Please send the full order again." });
+  }
+  // An answer to the model's own question is read together with the request that led to it.
+  if (question) ctx.prompt = `${question.prompt} ${prompt}`.slice(0, 1000);
 
   // The answer to "which chain?". Any other message abandons the waiting order.
   const draft = await takeDraft(user.userId);
@@ -46,7 +69,7 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     const loan = localLendCommand(prompt);
     if (loan) {
       const r = await execute(loan, ctx);
-      return emit({ type: "reply", text: r.ok && !awaitingUser(r) && /^Quote ready/.test(r.text) ? LOAN_QUOTE_READY : r.text });
+      return emit({ type: "reply", text: loanReply(r) });
     }
     const intent = parseHeuristic(prompt);
     if (intent.action !== "trade") {
@@ -63,6 +86,9 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
 
   const messages: ChatMsg[] = [
     { role: "system", content: await loadSkillPrompt() },
+    ...(question
+      ? [{ role: "user", content: question.prompt } as ChatMsg, { role: "assistant", content: JSON.stringify({ ask: question.question }) } as ChatMsg]
+      : []),
     { role: "user", content: prompt },
   ];
   for (let turn = 0; turn < MAX_TURNS; turn++) {
@@ -76,6 +102,10 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     }
     const t = parseTurn(content);
     step(`llm${turn}`, turn ? REVIEW_LABEL : LLM_LABEL, "done");
+    if ("ask" in t) {
+      await saveQuestion(user.userId, { prompt: ctx.prompt ?? prompt, question: t.ask });
+      return emit({ type: "reply", text: t.ask });
+    }
     if ("reply" in t) {
       // A successful trade already rendered a result table; keep the text short there.
       return emit({ type: "reply", text: t.reply });
@@ -94,6 +124,14 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   emit({ type: "reply", text: "I reached the step limit for one request. Please try a simpler request." });
 }
 
+/** A message that is only a yes or a no. Anything longer is a new request. */
+function yesNo(text: string): boolean | undefined {
+  const t = text.trim().toLowerCase().replace(/[.!]+$/, "");
+  if (/^(y|yes|yes,? (please|proceed|do it|i approve|approved?)|approve|approved|i approve|confirm|proceed|go ahead|ok|okay)$/.test(t)) return true;
+  if (/^(n|no|no,? (thanks|thank you|stop|cancel)|cancel|stop|reject|don'?t)$/.test(t)) return false;
+  return undefined;
+}
+
 /** Local mapping for read-only questions when no LLM is configured. */
 function localReadCommand(prompt: string): string | null {
   const p = prompt.toLowerCase();
@@ -109,7 +147,10 @@ function localReadCommand(prompt: string): string | null {
 /** Local mapping of lending prompts when no LLM is configured. The command still applies every check. */
 function localLendCommand(prompt: string): string | null {
   const num = (x: string) => x.replace(/,/g, "");
-  let m = prompt.match(/\b(?:deposit|supply|lend|collateralize)\s+\$?([\d.,]+)\s*(?:shares?\s+(?:of\s+)?)?([A-Za-z]{2,6})\b/i);
+  // Step 1 names a wallet: "move/withdraw/send 1 TSLAC to my connected wallet", "… from True Markets".
+  let m = prompt.match(/\b(?:move|send|transfer|withdraw)\s+(all|[\d.,]+)\s*(?:shares?\s+(?:of\s+)?|of\s+)?([A-Za-z]{2,6})\b/i);
+  if (m && /connected wallet|my wallet|true ?markets|gateway/i.test(prompt) && !/aave|collateral/i.test(prompt)) return `lend transfer ${m[2].toUpperCase()} ${num(m[1].toLowerCase())}`;
+  m = prompt.match(/\b(?:deposit|supply|lend|collateralize)\s+\$?([\d.,]+)\s*(?:shares?\s+(?:of\s+)?)?([A-Za-z]{2,6})\b/i);
   if (m) return `lend deposit ${m[2].toUpperCase()} ${num(m[1])}`;
   m = prompt.match(/\bborrow\s+\$?([\d.,]+)\s*(?:usdc|usd|dollars?)?/i);
   if (m) return `lend borrow USDC ${num(m[1])}`;

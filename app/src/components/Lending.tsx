@@ -17,7 +17,7 @@ function tone(hf: number | null, floor: number) {
   return hf < 1.1 ? "bad" : hf < floor ? "warn" : "ok";
 }
 
-export const LENDING_EXAMPLES = ["Deposit 1 TSLAC as collateral", "Borrow 50 USDC", "Repay 50 USDC", "Withdraw 1 TSLAC"];
+export const LENDING_EXAMPLES = ["Move 1 TSLAC to my connected wallet", "Lend 1 TSLAC", "Borrow 50 USDC", "Repay 50 USDC", "Withdraw 1 TSLAC from Aave"];
 
 /**
  * The user's Aave V4 position on Base (bStocks as collateral, USDC borrowed) and the bStocks held in both wallets.
@@ -113,10 +113,10 @@ export default function Lending({ account, reload }: { account: Account | null; 
           <section className="ln-section ln-how">
             <h3>How it works</h3>
             <ol>
-              <li>Tell the AI Trading Agent in the chat what to do, for example “Deposit 1 TSLAC as collateral”, then “Borrow 50 USDC”.</li>
-              <li>The Agent quotes it. A borrow needs a bStock deposited first: if there is none, the Agent asks what to deposit.</li>
-              <li>Click <b>Sign</b>. bStocks in your True Markets wallet are moved to your connected wallet first, then your connected wallet confirms each Aave transaction.</li>
-              <li>Borrowed USDC and withdrawn bStocks arrive in your connected wallet. <button className="link" onClick={() => openFunds("deposit")}>Deposit funds</button> moves them back to True Markets.</li>
+              <li><b>Move:</b> “Move 1 TSLAC to my connected wallet” sends it from your True Markets wallet.</li>
+              <li><b>Lend:</b> “Lend 1 TSLAC” deposits it from your connected wallet into Aave as collateral.</li>
+              <li><b>Borrow:</b> “Borrow 50 USDC” borrows against that collateral. A risky amount is quoted only after you reply “yes”.</li>
+              <li>Each order is quoted in the chat and runs only after you click <b>Sign</b>. When the Agent is unsure, it asks you first. Borrowed USDC and withdrawn bStocks arrive in your connected wallet. <button className="link" onClick={() => openFunds("deposit")}>Deposit funds</button> moves them back to True Markets.</li>
             </ol>
             <div className="note">Base mainnet only: Aave V4 lists bStocks there. A request on another chain, or for a stock that is not a bStock, is refused. Available in eligible geographies outside the United States. Borrowing risks liquidation: stock prices move, and the price feed pauses on weekends and holidays.</div>
           </section>

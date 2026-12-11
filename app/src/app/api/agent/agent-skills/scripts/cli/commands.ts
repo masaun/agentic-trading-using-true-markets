@@ -31,6 +31,8 @@ export interface Ctx {
   viaAgent?: boolean;
   /** The user's answer when the Agent asked which chain to use. */
   chosenChain?: string;
+  /** Set when this run is the user's "yes" to a question the Agent asked. The model cannot set it. */
+  approved?: { health?: number; fee?: boolean };
 }
 
 export interface CmdResult {
@@ -520,9 +522,9 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "lend", mutating: true,
-    summary: "Lend and borrow against bStocks (Coinbase tokenized stocks) on Aave V4, Base mainnet only. markets / positions are read-only. deposit, withdraw, borrow and repay QUOTE an action that the wallet owner signs (chat Sign button). USDC is the only borrowable asset and it needs a bStock deposited as collateral first: if there is none, this asks the user what to deposit.",
-    usage: "lend <markets | positions | deposit SYMBOL AMOUNT | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>",
-    examples: ["lend markets", "lend positions", "lend deposit TSLAC 2", "lend borrow USDC 100", "lend repay USDC all", "lend withdraw TSLAC 1"],
+    summary: "Lend and borrow against bStocks (Coinbase tokenized stocks) on Aave V4, Base mainnet only, in three separate steps: (1) transfer: True Markets wallet -> connected wallet, (2) deposit: connected wallet -> Aave as collateral, (3) borrow USDC. withdraw takes collateral back from Aave; repay pays debt. markets / positions are read-only. The others QUOTE an action that the wallet owner signs (chat Sign button). A risky or uncertain request asks the user to approve first.",
+    usage: "lend <markets | positions | transfer SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>",
+    examples: ["lend markets", "lend positions", "lend transfer NVDAC 0.5", "lend deposit NVDAC 0.5", "lend borrow USDC 50", "lend repay USDC all", "lend withdraw NVDAC 0.5"],
     run: lend,
   },
   { name: "account", summary: "Show the connected account and its Solana/EVM wallet addresses.", usage: "account", examples: ["account"], run: account },

@@ -41,7 +41,9 @@ npm run cli -- confirm <quote-id>                       # you sign + settle (or 
 npm run cli -- orders --limit 5                         # status and explorer links
 npm run cli -- lend markets                             # bStocks Aave V4 accepts on Base, and what you hold
 npm run cli -- lend positions                           # collateral, debt, health factor
-npm run cli -- lend borrow USDC 100                     # a quote only: a loan is signed in the web app
+npm run cli -- lend transfer NVDAC 0.5                  # flow 1: True Markets -> connected wallet (quote only)
+npm run cli -- lend deposit NVDAC 0.5                   # flow 2: lend it as collateral (quote only)
+npm run cli -- lend borrow USDC 100                     # flow 3: a quote only, signed in the web app
 ```
 
 `--json` prints `{ ok, text, data, steps }`; exit code is `0` on success, `1` otherwise. The server defaults to `http://localhost:3000` (change it with `--url` or `TMCLI_URL`); `config` shows the URL and whether a cookie is set, and `help [command]` lists usage.
@@ -56,7 +58,7 @@ Without `--chain`, the terminal and HTTP callers use the first listing the polic
 | --- | --- |
 | `trade` | `GET /v1/gateway/assets`; `POST /v1/gateway/quotes` for a share buy or any sell; then `POST /v1/gateway/orders` (`venue: "defi"`) for the quote (`--dry-run` stops before it). With a 24-hour limit, also `GET /v1/gateway/orders`. An unlinked wallet is refused before any call |
 | `confirm` | `POST /v1/gateway/orders/{id}/execute`, `GET /v1/gateway/orders/{id}`, and `GET /v1/gateway/organizations/{org}/transactions` if no tx hash was found; first `GET /v1/gateway/orders` if the policy has a 24-hour limit (`--cancel` calls none) |
-| `lend` | `markets`, `positions`: Aave V4 reads for Base, `GET /v1/gateway/balances` and `GET /v1/gateway/assets`. `deposit`, `withdraw`, `borrow`, `repay`: the same, plus the health-factor simulation, and for a token in the True Markets wallet `POST /v1/gateway/transfers` (the review). Nothing executes: the connected wallet signs in the web app ([details](../../../../../../../README.md#lending-and-borrowing)) |
+| `lend` | `markets`, `positions`: Aave V4 reads for Base, `GET /v1/gateway/balances` and `GET /v1/gateway/assets`. `transfer`: balances, then `POST /v1/gateway/transfers` (the review). `deposit`, `withdraw`, `borrow`: Aave reads and the health-factor simulation. `repay`: also `POST /v1/gateway/transfers` when the USDC is in the True Markets wallet. Nothing executes until **Sign** in the web app ([details](../../../../../../../README.md#lending-and-borrowing)) |
 | `balances` | `GET /v1/gateway/balances` |
 | `assets` | `GET /v1/gateway/assets` (on-chain spot listings only are shown) |
 | `price` | `GET /v1/defi/market/prices/candles` |

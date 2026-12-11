@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 1316" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
-  <title>Agentic Trading using True Markets: architecture (mainnet only, with bStock lending on Aave V4)</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 1566" font-family="-apple-system,Segoe UI,Helvetica,Arial,sans-serif" font-size="12">
+  <title>Agentic Trading using True Markets: architecture (mainnet only, with bStock lending on Aave V4 in three flows)</title>
   <defs>
     <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker>
     <style>
@@ -9,7 +9,7 @@
       .l{stroke:#475569;stroke-width:1.4;fill:none}.d{stroke-dasharray:5 3}.lab{fill:#334155;font-size:11px}
     </style>
   </defs>
-  <rect width="980" height="1316" fill="#f8fafc"/>
+  <rect width="980" height="1566" fill="#f8fafc"/>
   <text x="20" y="28" class="h" style="font-size:16px">Agentic Trading using True Markets · mainnet only, real transactions</text>
   <rect x="540" y="44" width="420" height="1228" rx="10" class="box frame"/>
   <text x="552" y="67" class="h">Next.js server (app/src, Node runtime)</text>
@@ -34,7 +34,7 @@
   <rect x="268" y="116" width="148" height="150" rx="6" class="box "/>
   <text x="342" y="136" class="t" text-anchor="middle">Chat (right)</text>
   <text x="342" y="158" class="s" text-anchor="middle">live steps</text>
-  <text x="342" y="175" class="s" text-anchor="middle">which chain?</text>
+  <text x="342" y="175" class="s" text-anchor="middle">which chain? approve?</text>
   <text x="342" y="192" class="s" text-anchor="middle">trade / loan quote: Sign</text>
   <text x="342" y="209" class="s" text-anchor="middle">result + tx link</text>
   <text x="342" y="232" class="em" text-anchor="middle">Locked until linked</text>
@@ -116,12 +116,12 @@
   <path class="l d" marker-end="url(#a)" d="M24 250 H10 V678 H24"/>
   <rect x="552" y="778" width="396" height="136" rx="8" class="box ag"/>
   <text x="566" y="800" class="h">Lending · app/api/lending (service.ts, aave.ts)</text>
-  <text x="566" y="818" class="t">tmcli lend: markets · positions · deposit · withdraw</text>
-  <text x="566" y="836" class="t">borrow · repay. Base only: other chains are refused</text>
-  <text x="566" y="852" class="t">Collateral first: borrow without it asks what to deposit</text>
-  <text x="566" y="868" class="s">Health-factor floor 1.50 · policy and link checked twice</text>
-  <text x="566" y="884" class="s">Sign: the server moves tokens out of the TM wallet if needed,</text>
-  <text x="566" y="900" class="s">then your connected wallet signs every Aave transaction</text>
+  <text x="566" y="818" class="t">tmcli lend: ① transfer · ② deposit · ③ borrow</text>
+  <text x="566" y="836" class="t">repay · withdraw · markets · positions. Base only</text>
+  <text x="566" y="852" class="t">Risky or unsure: asks, and waits for "yes" in the chat</text>
+  <text x="566" y="868" class="s">Floor 1.50 (below: approval) · below 1.05: refused</text>
+  <text x="566" y="884" class="s">① Sign: the server signs a Gateway transfer</text>
+  <text x="566" y="900" class="s">② ③ Sign: your connected wallet signs on Aave</text>
   <rect x="24" y="778" width="406" height="136" rx="8" class="box st"/>
   <text x="38" y="800" class="h">Aave V4 · Coinbase Stocks · Base (8453)</text>
   <text x="38" y="818" class="t">Collateral: bStocks AAPLc AMZNc GOOGLc METAc</text>
@@ -177,5 +177,36 @@
   <text x="491" y="1062" class="lab" text-anchor="middle">SQL over TLS</text>
   </g>
   <text x="20" y="1294" class="s">Order of use: sign in → create the True Markets wallet → link on Base (registry on) → save a policy → deposit → prompt (① to ⑤) → tx hash in chat and History.</text>
-  <text x="20" y="1310" class="s">Loans (Lending page): prompt → quote (Base only, collateral first) → Sign → tokens leave the TM wallet if needed → your wallet signs Aave V4.</text>
+  <text x="20" y="1310" class="s">Loans (Lending page): three prompts, each with its own quote and Sign (below).</text>
+  <text x="20" y="1346" class="h" style="font-size:15px">Lending: three flows, one prompt each (Base only)</text>
+  <rect x="24" y="1360" width="284" height="112" rx="8" class="box ex"/>
+  <text x="38" y="1382" class="h">① Move</text>
+  <text x="38" y="1402" class="t">"Move 0.5 NVDAC to my wallet"</text>
+  <text x="38" y="1418" class="s">True Markets wallet → connected wallet</text>
+  <text x="38" y="1434" class="s">Signed by the server (Gateway transfer)</text>
+  <text x="38" y="1450" class="s">Asks first: fee over 5%, balance short</text>
+  <path class="l" marker-end="url(#a)" d="M308 1416 H348"/>
+  <rect x="348" y="1360" width="284" height="112" rx="8" class="box ui"/>
+  <text x="362" y="1382" class="h">② Lend</text>
+  <text x="362" y="1402" class="t">"Lend 0.5 NVDAC"</text>
+  <text x="362" y="1418" class="s">Connected wallet → Aave V4 collateral</text>
+  <text x="362" y="1434" class="s">Signed by the connected wallet</text>
+  <text x="362" y="1450" class="s">Asks first: not enough in the wallet</text>
+  <path class="l" marker-end="url(#a)" d="M632 1416 H672"/>
+  <rect x="672" y="1360" width="284" height="112" rx="8" class="box ag"/>
+  <text x="686" y="1382" class="h">③ Borrow</text>
+  <text x="686" y="1402" class="t">"Borrow 50 USDC"</text>
+  <text x="686" y="1418" class="s">USDC: Aave V4 → connected wallet</text>
+  <text x="686" y="1434" class="s">Signed by the connected wallet</text>
+  <text x="686" y="1450" class="s">Checks liquidation risk first (below)</text>
+  <text x="20" y="1496" class="em">Health factor after the borrow (liquidation at 1.00):</text>
+  <rect x="24" y="1506" width="284" height="46" rx="8" class="box ex"/>
+  <text x="38" y="1525" class="h">1.50 or more</text>
+  <text x="38" y="1542" class="s">Quote → Sign / Cancel</text>
+  <rect x="348" y="1506" width="284" height="46" rx="8" class="box st"/>
+  <text x="362" y="1525" class="h">1.05 to 1.50</text>
+  <text x="362" y="1542" class="s">Asks in the chat; quotes only after "yes"</text>
+  <rect x="672" y="1506" width="284" height="46" rx="8" class="box "/>
+  <text x="686" y="1525" class="h">Under 1.05, or Aave says unsafe</text>
+  <text x="686" y="1542" class="s">Refused</text>
 </svg>

@@ -493,25 +493,52 @@ bStocks (Coinbase tokenized stocks) as collateral and USDC as the loan, on Aave 
 | Path | Role |
 | --- | --- |
 | [api/lending/aave.ts](src/app/api/lending/aave.ts) | The Aave client (`@aave/client`): markets, the user's position, the health factor after an action, and the transactions of each action. Nothing here signs or sends |
-| [api/lending/service.ts](src/app/api/lending/service.ts) | `lend` (the `tmcli lend` command: checks, balances, quote), `settleLend` (the Sign step) and `overview` (the Lending page) |
+| [api/lending/service.ts](src/app/api/lending/service.ts) | `lend` (the `tmcli lend` command: checks, balances, approval questions, quote), `settleLend` (the Sign step) and `overview` (the Lending page) |
+| [api/agent/pending.ts](src/app/api/agent/pending.ts) | Holds the question the Agent is waiting on (`approval`, `question`) |
 | [api/lending/route.ts](src/app/api/lending/route.ts) | `GET /api/lending`: position, balances in both wallets, markets |
-| [api/lending/confirm/route.ts](src/app/api/lending/confirm/route.ts) | `POST /api/lending/confirm`: the Sign / Cancel buttons only. Streams steps, then the transactions for the wallet |
+| [api/lending/confirm/route.ts](src/app/api/lending/confirm/route.ts) | `POST /api/lending/confirm`: the Sign / Cancel buttons only. Streams steps, then (Aave actions) the transactions for the wallet |
 | [components/Lending.tsx](src/components/Lending.tsx) | The Lending page. Its chat is the same [`Chat`](src/components/Chat.tsx), which shows a loan quote and asks the connected wallet to send each transaction |
 | [agent-skills/references/lending.md](src/app/api/agent/agent-skills/references/lending.md) | The skill document the model reads for lending |
 
+### The three flows
+
+| Flow | Command | Quote holds | After **Sign** |
+| --- | --- | --- | --- |
+| 1. Move | `lend transfer SYMBOL AMOUNT\|all` | The prepared Gateway transfer | The server signs and executes it, then waits up to 60 seconds for the balance (`settleTransfer`) |
+| 2. Lend | `lend deposit SYMBOL AMOUNT` | Symbol and amount | The connected wallet sends approve, then supply. Nothing is moved from the True Markets wallet |
+| 3. Borrow | `lend borrow USDC AMOUNT` | Amount, and the health factor the user approved, if any | The connected wallet sends the borrow |
+
+User-facing description and diagrams: [root README](../README.md#the-three-flows).
+
 ### Checks, in order
 
-| # | Check | Refusal |
+| # | Check | Outcome |
 | --- | --- | --- |
 | 1 | Chain named in the prompt, and whether the symbol is a bStock Aave lists | Base only. Another chain or a non-bStock: refused, with the bStocks held on Base |
-| 2 | Wallet link on Base, trading pause, allowed chains (Base must be allowed), allowed and blocked tickers | As for orders |
+| 2 | Wallet link on Base, trading pause, allowed chains (Base must be allowed), allowed and blocked tickers | Refused, as for orders |
 | 3 | Reserve paused or frozen | Refused until it reopens |
-| 4 | Asset: only USDC is borrowed or repaid, only a bStock is deposited or withdrawn | Refused |
-| 5 | Borrow: collateral and borrowing power | If none or too little, the Agent asks what to deposit and nothing is quoted |
-| 6 | Borrow: `MAX_ORDER_USD` and the per-order limit | Refused |
-| 7 | Borrow and withdraw: Aave's `preview` health factor against `LENDING_MIN_HEALTH_FACTOR` | Refused under the floor, or when Aave reports the action unsafe or gives no answer |
-| 8 | Deposit and repay: the amount is in the connected wallet, or the shortfall is in the True Markets wallet as the same token contract | Refused, naming both balances |
-| 9 | One quote per request (`tradesLeft`) | Refused |
+| 4 | Asset: only USDC is borrowed or repaid, only a bStock is lent or withdrawn. A transfer moves either | Refused |
+| 5 | Transfer: the True Markets wallet holds the amount, as the same token contract Aave uses | **Asks** to move what it holds, or refuses |
+| 6 | Transfer: fee over 5% of the amount (`FEE_ASK_SHARE`) | **Asks** |
+| 7 | Deposit: the amount is in the connected wallet | **Asks** to lend what is there, or to move the rest first |
+| 8 | Borrow: collateral and borrowing power | Asks what to lend first; nothing is quoted |
+| 9 | Borrow: `MAX_ORDER_USD` and the per-order limit | Refused |
+| 10 | Borrow: Aave's `preview` health factor | Under 1.05 (`HARD_MIN_HEALTH_FACTOR`) or unsafe: refused. Under the floor: **asks**. No answer: **asks** to check again |
+| 11 | Withdraw: health factor against the floor | Refused under the floor |
+| 12 | Repay: the USDC is in the connected wallet, or the shortfall is in the True Markets wallet | Refused, naming both balances |
+| 13 | One quote per request (`tradesLeft`) | Refused |
+
+### Approval questions
+
+| Item | Detail |
+| --- | --- |
+| Hold | `askApproval` stores the command that "yes" would run as an `approval` item in `tm_app.pending_items`: encrypted, one per user, 5 minutes |
+| Event | An `approval` event makes the chat show **Yes** / **No** |
+| Answer | [index.ts](src/app/api/agent/index.ts) matches yes or no **before** the LLM is called. Any other message drops the question |
+| Run | The stored command runs again with `ctx.approved`, so every check is repeated. A command line cannot set `ctx.approved` |
+| Risky borrow | The approval carries the health factor shown. If it has since fallen by more than 0.02, the Agent asks again |
+| Model's own questions | A `{"ask":"…"}` reply is held as a `question` item, so the next message is read as its answer |
+| Outside the chat | The terminal CLI and `POST /api/agent/agent-skills` get the question as text and store nothing |
 
 ### Sign step
 
@@ -519,7 +546,7 @@ bStocks (Coinbase tokenized stocks) as collateral and USDC as the loan, on Aave 
 | --- | --- |
 | Hold | A quote is a `lending` item in `tm_app.pending_items`: encrypted, single use, bound to the user, 2 minutes. No new table |
 | Re-check | Link, policy, paused reserve and (borrow, withdraw) the health factor, read again |
-| Move | If the quote needs tokens from the True Markets wallet, the reviewed transfer from [funds.ts](src/app/api/truemarkets/funds.ts) is signed with the user's signer key and executed. The destination is always the connected wallet. The server then waits (up to 60 seconds) for the balance |
+| Transfer | Flow 1, and a repayment short of USDC: the reviewed transfer from [funds.ts](src/app/api/truemarkets/funds.ts) is signed with the user's signer key and executed. The destination is always the connected wallet |
 | Build | `aave.ts` returns the transactions. Each must be on chain 8453, send no ETH, and call the Aave spoke, its signature gateway or a bStock or USDC contract. Anything else aborts |
 | Send | The `txs` event reaches the browser, and the connected wallet sends each one in order (`eth_sendTransaction`), waiting for each receipt |
 
@@ -534,11 +561,11 @@ The True Markets Gateway signs orders and transfers only. It has no endpoint for
 | Health factor after an action | `preview` (an error variant is a refusal) |
 | Balances in the True Markets wallet | Gateway `GET /v1/gateway/balances`, and `GET /v1/gateway/assets` to confirm the token address equals Aave's |
 | Balances in the connected wallet | `balanceOf` on Base through `BASE_RPC_URL` |
-| Rough dollar value of a token (only in the "deposit first" message) | Market Data API candles |
+| Rough dollar value of a token (only in the "lend first" message) | Market Data API candles |
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `LENDING_MIN_HEALTH_FACTOR` | `1.5` | Floor after a borrow or withdrawal. A value of 1 or less is ignored |
+| `LENDING_MIN_HEALTH_FACTOR` | `1.5` | Safety floor: a borrow below it needs approval, a withdrawal below it is refused. A value of 1 or less is ignored |
 
 ## Wallet sign-in, deposits and withdrawals
 
@@ -797,7 +824,7 @@ For production, consider serving logos through your own server and using license
 
 Each stage of an order (read → check → quote → sign → settle) is streamed under the user's message. Before any funds move, a quote card shows the action, asset, amount, chain/venue and expiry, with **Sign** and **Cancel**; the result is a table with the order id, asset, amount, status and transaction hash. Quotes are held in the database, encrypted, single use, bound to the user, and expire after 2 minutes. The LLM cannot sign: `confirm` is refused for the agent.
 
-The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
+The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act, `{"ask":"…"}` to ask the user and wait, or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
 
 | Limit per chat request | Value | Code |
 | --- | --- | --- |
@@ -816,7 +843,7 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 | `app/session.ts`, `app/api/auth/` | Signed session and sign-in cookies; `challenges.ts` (trusted origin, EIP-4361 message), `nonce`, `verify` |
 | `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, AssetPicker, AssetInfo, AssetLogo, AssetLabels, NewsPanel, TickerTape, Chat, ResultTable, Transaction (status and hash links), Discover, Lending, Portfolio, Panels (History), Policy, ConnectButton, `use*` data hooks, `wallet/` (EIP-6963 discovery, sign-in, total balance, account menu, deposit and withdraw dialogs, Base wallet link) |
 | `app/api/*/route.ts` | HTTP routes: `account`, `registry`, `auth/*`, `balances`, `funds/*`, `agent` (NDJSON stream), `agent/confirm`, `agent/agent-skills`, `lending`, `lending/confirm`, `policy`, `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `trending`, `markets`, `news`, `profile` |
-| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `pending.ts` (held quotes and chain questions), `types.ts` |
+| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `pending.ts` (held quotes, chain questions, approval questions), `types.ts` |
 | `app/api/agent/agent-skills/` | [Agent Skill](https://agentskills.io): `SKILL.md`, `references/`, `route.ts` (`/api/agent/agent-skills`), `scripts/cli/` (`commands.ts`, `parse.ts`, `tmcli.mjs`) |
 | `app/api/lending/` | Lending on Aave V4: `aave.ts` (client), `service.ts` (`tmcli lend`, Sign step, page data), `route.ts` (`/api/lending`), `confirm/route.ts` |
 | `app/api/policy/` | `policy.ts` (rules and validation), `source.ts` (policy in force, page view), `onchain.ts` (registry reads and `setPolicy` calls), `usage.ts` (24-hour usage), `route.ts` (`/api/policy`) |
@@ -837,7 +864,7 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 - The registry attestor key (`WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY`) must be a dedicated key with no funds. It only signs link approvals, but whoever holds it can approve false links ([details](../contracts/README.md#security-and-privacy)). The server sends no transactions.
 - Signer private keys are stored server-side only, encrypted in the database with `STORE_ENCRYPTION_KEY`. **Use a KMS/HSM in production.** They can sign withdrawals: keep the key and the database password secret, and back up the key and the database. See [what the protections cover](#what-the-protections-cover).
 - `SESSION_SECRET` signs the sign-in and session cookies. Anyone who has it can forge a session for any wallet, so keep it secret and replace it if it leaks.
-- Loans follow the same rule: the Agent only quotes (`lend`), the **Sign** button alone reaches `/api/lending/confirm`, and the connected wallet confirms each Aave transaction. The server accepts Aave transactions only for chain 8453, with no ETH, to the Aave spoke, its gateway and the bStock or USDC contracts, and refuses a borrow or withdrawal under the health-factor floor.
+- Loans follow the same rule: the Agent only quotes (`lend`), the **Sign** button alone reaches `/api/lending/confirm`, and the connected wallet confirms each Aave transaction. The server accepts Aave transactions only for chain 8453, with no ETH, to the Aave spoke, its gateway and the bStock or USDC contracts, and refuses a withdrawal under the health-factor floor. A borrow under the floor needs the user's own "yes" in the chat, which the server matches without the LLM; under 1.05 it is refused.
 - Orders need an explicit **Sign** click on the quote (human-in-the-loop). Pending quotes are single use and expire after 2 minutes ([Agent skill & CLI](#agent-skill--cli)).
 
 ## Test status
@@ -848,12 +875,13 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 | 2026-11-27 | The live API | `POST /v1/gateway/quotes` answers `401` without `TM-On-Behalf-Of` and `200` with it |
 | 2026-11-27 | A stand-in Gateway enforcing the published request rules; the contract on a local chain with Base's chain ID | Sizing and venue, each policy rule, 24-hour usage and paging, saving and reading on Base through a test wallet in a browser, refusal when Base is unreadable |
 | 2026-12-08 | The live Aave V4 API (read-only, a wallet with no position) | Base is listed; reserves, collateral factors and the plan for a deposit (approve, then supply) and an insufficient balance; the `preview` health-factor shape; chain detection in lending prompts. The production build compiled, and the two lending routes answer `401` without a session. The Lending page and the chat flow were not exercised in a browser |
+| 2026-12-10 | A script with stand-in wallet, Gateway, Aave and database modules, running the real agent (local parser) and lending code | The three flows; each approval question for a short balance, a high fee, an ambiguous withdraw and a risky or unchecked borrow; yes, no and a stale yes; refusal under 1.05 and when Aave says unsafe. Type check passed. Not run in a browser, with NEAR AI or with live funds |
 | 2026-11-28 | An in-memory PostgreSQL (PGlite) and a stand-in Gateway | Setup, migration, encryption, single use, locks, account creation, signing, withdrawal |
 
 | Not yet verified | Detail |
 | --- | --- |
 | Live orders and transfers | None has been run with live True Markets credentials in these checks |
-| Live loans | No deposit, borrow, repay or withdraw has been sent with a funded wallet. Repay and withdraw plans, the shape of a real position, and "repay all" were not exercised against a live position |
+| Live loans | No transfer-to-lend, deposit, borrow, repay or withdraw has been sent with a funded wallet. Repay and withdraw plans, the shape of a real position, and "repay all" were not exercised against a live position |
 | Hosting | No run against a Supabase project, with several server processes, or on a live Vercel deployment. The production build was checked locally |
 | Contract | See [what has been tested](../contracts/README.md#what-has-been-tested) |
 

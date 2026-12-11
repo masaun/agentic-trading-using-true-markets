@@ -37,15 +37,16 @@ export async function nearChat(messages: ChatMsg[]): Promise<string> {
   return content;
 }
 
-export type AgentTurn = { command: string } | { reply: string };
+export type AgentTurn = { command: string } | { reply: string } | { ask: string };
 
-/** Validate untrusted model output: a command line (length-capped) or a reply. Non-JSON text is treated as the reply. */
+/** Validate untrusted model output: a command line (length-capped), a question or a reply. Non-JSON text is treated as the reply. */
 export function parseTurn(content: string): AgentTurn {
   const m = content.match(/\{[\s\S]*\}/);
   if (m) {
     try {
       const j = JSON.parse(m[0]);
       if (typeof j.command === "string" && j.command.trim() && j.command.length <= 200) return { command: j.command.trim() };
+      if (typeof j.ask === "string" && j.ask.trim()) return { ask: j.ask.trim().slice(0, 1500) };
       if (typeof j.reply === "string") return { reply: j.reply.slice(0, 1500) };
     } catch {
       /* fall through */
