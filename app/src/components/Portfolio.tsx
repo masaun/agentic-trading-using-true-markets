@@ -23,7 +23,7 @@ const KINDS: { id: HoldingKind; label: string }[] = [
   { id: "cash", label: "Cash" },
   { id: "stock", label: "Stocks" },
   { id: "etf", label: "ETFs" },
-  { id: "other", label: "Other" },
+  { id: "other", label: "Crypto & other" },
 ];
 /** Holdings worth less than this are "dust". Cash, stocks and ETFs are never treated as dust. */
 const DUST = 1;

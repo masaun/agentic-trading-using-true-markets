@@ -20,7 +20,7 @@ export default function FundsModal({ tab, onTab, onClose }: { tab: FundsTab; onT
   useEffect(load, [load, fundsVersion]);
 
   return (
-    <Modal title={tab === "deposit" ? "Deposit funds" : "Withdraw funds"} locked={locked} onClose={onClose}>
+    <Modal title={tab === "deposit" ? "Deposit funds into True Markets wallet" : "Withdraw funds"} locked={locked} onClose={onClose}>
       <div className="tabs">
         {([["deposit", "Deposit"], ["withdraw", "Withdraw"]] as const).map(([id, label]) => (
           <button key={id} type="button" className={`btn ${tab === id ? "" : "ghost"}`} aria-pressed={tab === id} disabled={locked} onClick={() => onTab(id)}>{label}</button>

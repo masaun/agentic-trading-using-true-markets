@@ -34,10 +34,9 @@ export const walletAssets = () => evmAssets().then((a) => [...a].sort(order));
 
 const order = (a: DepositAsset, b: DepositAsset) => Number(!a.token) - Number(!b.token) || a.chain.localeCompare(b.chain) || a.symbol.localeCompare(b.symbol);
 
-/** Stablecoins and native coins on supported EVM chains. */
+/** Stablecoins on supported EVM chains: the cash that buys spend. Native coins (such as ETH on Base) are not offered. */
 export async function depositAssets(): Promise<DepositAsset[]> {
-  // Stablecoins first: they are the cash that buys spend.
-  return (await evmAssets()).filter((a) => a.stable || !a.token).sort(order);
+  return (await evmAssets()).filter((a) => a.stable && a.token).sort(order);
 }
 
 async function balances(user: StoredUser): Promise<Pick<FundsOverview, "withdrawable" | "elsewhere">> {
