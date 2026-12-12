@@ -32,10 +32,10 @@ export default function BalanceSummary() {
       </section>
       {chains.length > 0 && (
         // Like the True Markets gateway wallet card: an outlined card around one gray sub-card per chain.
-        <section className="wallet-card wallet-total connected-card" aria-label="Connected wallet by chain">
+        <section className="wallet-card wallet-total connected-card" aria-label="Connected wallet">
           <div className="card-top">
             <div className="card-summary">
-              <div className="card-title">Connected wallet by chain</div>
+              <div className="card-title">Connected wallet</div>
               <div className="card-equity">{equityOf(connected)}</div>
             </div>
           </div>
