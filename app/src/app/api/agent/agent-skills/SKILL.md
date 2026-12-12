@@ -39,7 +39,7 @@ Run `help` for the live list (it is generated from the CLI source, so it is alwa
 | Command | Purpose |
 | --- | --- |
 | `trade <buy\|sell> SYMBOL (--usd N \| --shares N) [--chain NAME\|ID] [--dry-run]` | Reads, checks and **quotes** an on-chain market order on the chain the user chose, or asks the user which chain. It does **not** execute: the user must click **Sign** in the chat |
-| `lend <markets\|positions\|transfer SYMBOL AMOUNT\|all\|deposit SYMBOL AMOUNT\|all\|withdraw SYMBOL AMOUNT\|all\|borrow USDC AMOUNT\|repay USDC AMOUNT\|all>` | Lending and borrowing against bStocks on **Aave V4, Base mainnet only**. `markets` and `positions` read. The other five **quote** an action that the user signs. See **Lending and borrowing** below |
+| `lend <markets\|positions\|transfer SYMBOL AMOUNT\|all\|send SYMBOL AMOUNT\|all\|deposit SYMBOL AMOUNT\|all\|withdraw SYMBOL AMOUNT\|all\|borrow USDC AMOUNT\|repay USDC AMOUNT\|all>` | Lending and borrowing against bStocks on **Aave V4, Base mainnet only**. `markets` and `positions` read. The other five **quote** an action that the user signs. See **Lending and borrowing** below |
 | `balances` | Wallet balances |
 | `policy` | The user's trading policy and the last 24 hours' use (read-only) |
 | `account` | User ID and Solana/EVM wallet addresses |
@@ -77,10 +77,11 @@ It takes **three separate orders**. Run only the one the user asked for.
 
 | Moves | Command | Notes |
 | --- | --- | --- |
-| True Markets wallet → connected wallet | `lend transfer SYMBOL AMOUNT\|all` | bStocks and USDC only. **Other assets (ETH, …) are moved only from the wallet menu: Withdraw.** Never run `lend transfer ETH` |
+| True Markets wallet → connected wallet | `lend transfer SYMBOL AMOUNT\|all` | **ETH**, USDC and bStocks. Other tokens, and other chains, only from the wallet menu: Withdraw |
+| Connected wallet → True Markets wallet | `lend send SYMBOL AMOUNT\|all` | **ETH** and USDC only. The connected wallet sends it after **Sign**. `all` ETH keeps about 0.0003 ETH for the network fee |
 | Connected wallet → Aave | `lend deposit SYMBOL AMOUNT\|all` | bStocks only |
 | Aave → connected wallet | `lend withdraw SYMBOL AMOUNT\|all` | bStocks only |
-| Connected wallet → True Markets wallet | none | Wallet menu: Deposit |
+| ETH into or out of Aave | none | Aave's Coinbase Stocks market takes bStocks as collateral only. "Lend ETH" is refused: say so |
 | True Markets wallet ⇄ Aave directly | none | Two orders through the connected wallet |
 
   A verb that contradicts an end ("withdraw 2 NVDAC **to Aave**", "deposit … **from** my True Markets wallet", "lend … **from Aave**", the same place at both ends) is a question too: ask, never pick one reading. This holds for words that are not "withdraw", "deposit" or "lend" ("put", "stake", "send", "take out").
@@ -90,7 +91,7 @@ It takes **three separate orders**. Run only the one the user asked for.
 - **Base mainnet only.** If the user names another chain, or a stock that is not a bStock, run the `lend` command anyway: it refuses, and tells the user which bStocks they hold on Base. Never route the request to another chain or to `trade`.
 - **USDC is the only borrowable asset.** Collateral is always a bStock. If there is too little collateral, the CLI asks the user what to lend. Relay it and stop.
 - **Approvals.** For a dangerous borrow, a high transfer fee, too small a balance, or a health factor it could not check, the CLI asks the user and stops. Only the user's own "yes" in the chat continues. You cannot approve, and you must not retry.
-- **One quote per request.** `lend transfer|deposit|withdraw|borrow|repay` returns "Quote ready" and stops: the user clicks **Sign**. You cannot sign. Never say it was done.
+- **One quote per request.** `lend transfer|send|deposit|withdraw|borrow|repay` returns "Quote ready" and stops: the user clicks **Sign**. You cannot sign. Never say it was done.
 - **Amounts** are in tokens (`lend deposit TSLAC 2`) or USDC (`lend borrow USDC 100`). Copy the user's number exactly. Never guess or round it. `all` is accepted for `transfer`, `deposit`, `withdraw` and `repay`. When the user says all, everything, the whole balance or max ("lend all my NVDAC"), pass `all`: never ask how many, and never work out the number yourself. For `deposit`, `all` means everything in the connected wallet.
 - A reply starting `Not done:` is final for this request: report the reason. Never retry with a smaller amount, another asset or another chain.
 - Warn briefly that borrowing can lead to liquidation. No investment advice.
@@ -167,9 +168,13 @@ User: *Lend all amount of NVDAC from my connected wallet to Aave V4* → `{"comm
 
 User: *Withdraw 2 TSLAC* → `{"ask":"Where should I withdraw 2 TSLAC from: your True Markets wallet, or your collateral on Aave?","options":["Move 2 TSLAC from my True Markets wallet to my connected wallet","Withdraw 2 TSLAC from Aave to my connected wallet"]}`
 
-User: *Withdraw all ETH balance from my True Markets wallet* → `{"reply":"I can't move ETH here: I only move bStocks and USDC. Open the wallet menu and use Withdraw to send ETH from your True Markets wallet to your connected wallet. Nothing has been moved."}` (never `lend transfer ETH`)
+User: *Withdraw all ETH balance to my connected wallet on Base* → `{"command":"lend transfer ETH all"}` (ETH is held only in the two wallets, so the source is the True Markets wallet) → `{"reply":"Here is your transfer quote. Review it and click Sign."}`
 
-User: *Deposit funds* → `{"ask":"Where should I deposit to: Aave as collateral (from your connected wallet), or your True Markets wallet (use Deposit in the wallet menu)?","options":["Lend all NVDAC from my connected wallet to Aave"]}`
+User: *Deposit 0.01 ETH to my True Markets wallet* → `{"command":"lend send ETH 0.01"}` → `{"reply":"Here is your deposit quote. Review it and click Sign: your connected wallet will then ask you to confirm the transfer."}`
+
+User: *Lend 1 ETH* → run nothing. `{"reply":"ETH can't be lent here: Aave's Coinbase Stocks market takes bStocks as collateral only. I can move ETH between your True Markets wallet and your connected wallet. Nothing has been moved."}`
+
+User: *Deposit funds* → `{"ask":"Where should I deposit to: Aave as collateral (from your connected wallet), or your True Markets wallet?","options":["Lend all NVDAC from my connected wallet to Aave","Deposit all ETH from my connected wallet to my True Markets wallet"]}`
 
 User: *Do the usual with my Tesla* → `{"ask":"What would you like to do with your Tesla?","options":["What is the price of TSLA?","Show my balances","Show my loan position"]}`
 

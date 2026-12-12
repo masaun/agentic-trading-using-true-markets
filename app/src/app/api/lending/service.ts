@@ -11,7 +11,7 @@
  * "yes" (see `askApproval`). The model never reaches `settleLend` and cannot give that approval.
  */
 import { randomUUID } from "node:crypto";
-import { erc20Abi, formatUnits, isAddressEqual, type Address } from "viem";
+import { encodeFunctionData, erc20Abi, formatUnits, isAddressEqual, numberToHex, parseUnits, type Address } from "viem";
 import type { Ctx, CmdResult } from "../agent/agent-skills/scripts/cli/commands";
 import type { Parsed } from "../agent/agent-skills/scripts/cli/parse";
 import { saveApproval } from "../agent/pending";
@@ -31,7 +31,8 @@ import {
 } from "./aave";
 
 const TTL_MS = 120_000;
-const ACTIONS = ["transfer", "deposit", "withdraw", "borrow", "repay"] as const;
+/** `send` is the reverse of `transfer`: connected wallet -> True Markets wallet (ETH and USDC only). */
+const ACTIONS = ["transfer", "send", "deposit", "withdraw", "borrow", "repay"] as const;
 type LendAction = (typeof ACTIONS)[number];
 
 /** A transfer fee above this share of the amount is unusual enough to ask the user first. */
@@ -46,6 +47,19 @@ export const minHealthFactor = () => {
   const n = Number(process.env.LENDING_MIN_HEALTH_FACTOR ?? 1.5);
   return Number.isFinite(n) && n > 1 ? n : 1.5;
 };
+
+/** The pool's native coin, used as a token address that means "no token". */
+const NATIVE = "0x0000000000000000000000000000000000000000" as Address;
+/** ETH, Base's native coin, shaped like a market so the transfer code treats it like a token. It is never lent. */
+export const ETH_MARKET = {
+  symbol: "ETH", name: "Ether", reserveId: "", token: NATIVE, decimals: 18, collateral: false, borrowable: false,
+  collateralFactor: 0, supplyApy: 0, borrowApy: 0, paused: false, frozen: false, spoke: NATIVE, gateway: NATIVE,
+} as Market;
+export const isNative = (m: Market) => m.token === NATIVE;
+/** "All" ETH sent to the True Markets wallet keeps this much in the connected wallet for the network fee. */
+const ETH_RESERVE = 0.0003;
+const isEth = (s: string | undefined) => /^eth$/i.test(s ?? "");
+const tmAddress = (user: StoredUser) => user.wallets.find((w) => w.chain_family === "evm")?.address as Address | undefined;
 
 const fail = (text: string): CmdResult => ({ ok: false, text });
 /** The Agent says this to the user as it is and stops: only the user can answer. */
@@ -104,6 +118,7 @@ export interface Holding {
 }
 
 async function walletBalanceText(token: Address, owner: Address, decimals: number): Promise<string> {
+  if (token === NATIVE) return formatUnits(await baseClient().getBalance({ address: owner }), decimals);
   const raw = await baseClient().readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [owner] });
   return formatUnits(raw, decimals);
 }
@@ -121,7 +136,7 @@ export async function holdings(user: StoredUser, markets: Market[]): Promise<Hol
   return Promise.all(markets.map(async (market): Promise<Holding> => {
     const row = rows.find((r) => String(r.symbol ?? "").toUpperCase() === market.symbol.toUpperCase() && chainMatches(r.chain ?? "", "base"));
     const listed = catalog.find((a) => a.symbol.toUpperCase() === market.symbol.toUpperCase() && chainMatches(a.chain, "base"));
-    const sameToken = !!listed?.address && isAddressEqual(listed.address as Address, market.token);
+    const sameToken = isNative(market) || (!!listed?.address && isAddressEqual(listed.address as Address, market.token));
     const wallet = await walletBalance(market.token, evmWallet(user), market.decimals).catch(() => 0);
     return { market, wallet, tm: Number(row?.available) > 0 ? Number(row.available) : 0, sameToken, tmAssetId: row?.asset_id };
   }));
@@ -143,7 +158,7 @@ async function gate(user: StoredUser, ctx: Ctx, market?: Market) {
   if (!policy.enabled) refuse("Blocked by your trading policy: Agent trading is paused.");
   if (!chainAllowed(policy, "base")) refuse("Blocked by your trading policy: Base is not an allowed chain, and lending runs on Base only.");
   if (market) {
-    const reason = assetViolation(policy, { symbol: market.symbol.toUpperCase(), underlying: underlying(market), catalogClass: "stock" as AssetClass });
+    const reason = assetViolation(policy, { symbol: market.symbol.toUpperCase(), underlying: underlying(market), catalogClass: (isNative(market) ? "crypto" : "stock") as AssetClass });
     if (reason) refuse(`Blocked by your trading policy: ${reason}`);
     if (market.paused || market.frozen) refuse(`${market.symbol} is ${market.paused ? "paused" : "frozen"} on Aave (for example during a corporate action). Try again later.`);
   }
@@ -174,15 +189,20 @@ function firstStep(h: Holding): string {
  */
 async function chainGate(user: StoredUser, ctx: Ctx, markets: Market[], symbol: string | undefined, action?: LendAction): Promise<CmdResult | undefined> {
   const others = chainsInText(ctx.viaAgent ? ctx.prompt ?? "" : "").filter((c) => !chainMatches(c, "base"));
-  const unlisted = !!symbol && !findStock(markets, symbol) && !/^usdc?$/i.test(symbol);
-  if (!others.length && unlisted && action === "transfer") {
-    return ask(`I only move bStocks (${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}) and USDC out of your True Markets wallet here, and ${symbol!.toUpperCase()} is neither. For other assets, such as ETH, open the wallet menu: Withdraw sends from your True Markets wallet to your connected wallet. Nothing was done.`, { rejected: true });
+  const moves = action === "transfer" || action === "send";
+  // ETH can be moved between the two wallets, but never lent: the market takes bStocks as collateral only.
+  const unlisted = !!symbol && !findStock(markets, symbol) && !/^usdc?$/i.test(symbol) && !(moves && isEth(symbol));
+  if (!others.length && unlisted && moves) {
+    const can = action === "send" ? "ETH and USDC" : `ETH, USDC and the bStocks (${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")})`;
+    return ask(`I only move ${can} ${action === "send" ? "into" : "out of"} your True Markets wallet here, and ${symbol!.toUpperCase()} is none of them. For other assets, open the wallet menu and use ${action === "send" ? "Deposit" : "Withdraw"}. Nothing was done.`, { rejected: true });
   }
   if (!others.length && !unlisted) return undefined;
   const why = others.length
     ? `Lending and borrowing work only with bStocks on Base mainnet, not on ${others.map(chainLabel).join(", ")}.`
-    : `${symbol!.toUpperCase()} is not a bStock that Aave V4 lists on Base (${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}).`;
-  return ask(`${why} Nothing was done. ${await switchHint(user, markets)}`, { rejected: true });
+    : isEth(symbol)
+      ? `ETH cannot be lent or borrowed against here: Aave V4's Coinbase Stocks market takes bStocks (${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}) as collateral, and USDC is the only asset borrowed. To move ETH between your wallets, say “Withdraw ETH from my True Markets wallet” or “Deposit ETH to my True Markets wallet”.`
+      : `${symbol!.toUpperCase()} is not a bStock that Aave V4 lists on Base (${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}).`;
+  return ask(`${why} Nothing was done. ${isEth(symbol) && !others.length ? "" : await switchHint(user, markets)}`.trim(), { rejected: true });
 }
 
 // ---------------------------------------------------------------- moving tokens out of the True Markets wallet
@@ -256,7 +276,7 @@ const stepper = (emit: Ctx["emit"]) => {
 export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
   const sub = p.positionals[0];
   if (!sub || (sub !== "markets" && sub !== "positions" && !ACTIONS.includes(sub as LendAction))) {
-    return fail("Usage: lend <markets | positions | transfer SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT|all | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>");
+    return fail("Usage: lend <markets | positions | transfer SYMBOL AMOUNT|all | send SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT|all | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>");
   }
   const { user, emit } = ctx;
   const { step, failAll } = stepper(emit);
@@ -273,16 +293,19 @@ export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     // Borrowing and repaying are in USDC. Collateral is always a bStock.
     const usdc = usdcOf(markets)!;
     // A transfer moves either.
-    const isCash = action === "borrow" || action === "repay" || (action === "transfer" && /^usdc?$/i.test(raw));
+    const isCash = action === "borrow" || action === "repay" || ((action === "transfer" || action === "send") && /^usdc?$/i.test(raw));
+    const eth = (action === "transfer" || action === "send") && isEth(raw);
+    if (action === "send" && !isCash && !eth) refuse(`Only ETH and USDC can be deposited into your True Markets wallet from the chat (you asked for ${raw.toUpperCase()}). It accepts stablecoins and native coins.`);
     if (isCash && !/^usdc?$/i.test(raw)) refuse(`Only USDC can be borrowed against bStocks on Aave V4 (you asked for ${raw.toUpperCase()}).`);
     if (!isCash && /^usdc?$/i.test(raw)) refuse(`USDC is borrowed, not deposited as collateral. Name a bStock: ${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}.`);
-    const market = isCash ? usdc : findStock(markets, raw)!;
+    const market = eth ? ETH_MARKET : isCash ? usdc : findStock(markets, raw)!;
 
     step("guard", "Checking your wallet link, policy and chain (Base only)", "running");
     const policy = await gate(user, ctx, market);
     step("guard", "Checking your wallet link, policy and chain (Base only)", "done", `${action} ${market.symbol} on Base · Aave V4`);
 
     if (action === "transfer") return await quoteTransfer(ctx, market, p.positionals[2], step);
+    if (action === "send") return await quoteSend(ctx, market, p.positionals[2], step);
 
     step("aave", "Reading your Aave V4 position on Base", "running");
     const position = await loadPosition(evmWallet(user));
@@ -406,7 +429,9 @@ async function emitQuote(ctx: Ctx, item: Pick<PendingLend, "action" | "symbol" |
   await putPendingItem("lending", id, ctx.user.userId, pending, pending.expiresAt);
   const quote: LendQuote = { quoteId: id, action, symbol, amount, rows, expiresAt: new Date(pending.expiresAt).toISOString() };
   ctx.emit({ type: "lend", quote });
-  const what = action === "transfer" ? `move ${amount} ${symbol} from the True Markets wallet to the connected wallet (Base)` : `${action} ${amount} ${symbol} on Aave V4 (Base)`;
+  const what = action === "transfer" ? `move ${amount} ${symbol} from the True Markets wallet to the connected wallet (Base)`
+    : action === "send" ? `deposit ${amount} ${symbol} from the connected wallet into the True Markets wallet (Base)`
+    : `${action} ${amount} ${symbol} on Aave V4 (Base)`;
   return {
     ok: true,
     data: { awaitingUserSignature: true, ...quote },
@@ -438,12 +463,42 @@ async function quoteTransfer(ctx: Ctx, market: Market, rawAmount: string | undef
     return askApproval(ctx, `The transfer fee takes ${pct(lost)}: of ${amount} ${symbol}, only ${qtyText(received)} would arrive. Move it anyway?`, ["lend", "transfer", symbol, amount], { fee: true });
   }
   return emitQuote(ctx, { action: "transfer", symbol: market.symbol, amount, move }, [
-    ["Step", "1 of 3 · Move to your connected wallet"],
+    ["Step", market.collateral ? "1 of 3 · Move to your connected wallet" : "Move to your connected wallet"],
     ["Asset", `${market.symbol} · Base`],
     ["Amount", `${amount} ${market.symbol}`],
     ["Fee", move.fee && Number(move.fee) > 0 ? `${move.fee}` : "A small network fee may be taken from the amount"],
     ["You receive", `${move.fee && Number(move.fee) > 0 ? "" : "up to "}${qtyText(received)} ${market.symbol}`],
     ["From → to", "True Markets wallet → connected wallet"],
+  ]);
+}
+
+// ---------------------------------------------------------------- connected wallet -> True Markets wallet
+
+/** ETH or USDC from the connected wallet into the True Markets wallet. The connected wallet sends it after Sign. */
+async function quoteSend(ctx: Ctx, market: Market, rawAmount: string | undefined, step: ReturnType<typeof stepper>["step"]): Promise<CmdResult> {
+  const symbol = market.symbol.toUpperCase();
+  const to = tmAddress(ctx.user);
+  if (!to) refuse("This account has no EVM True Markets wallet to deposit into.");
+  step("balance", "Reading your connected wallet on Base", "running");
+  const have = Number(await walletBalanceText(market.token, evmWallet(ctx.user), market.decimals).catch(() => refuse("Your connected wallet's balance could not be read. Try again in a moment.")));
+  step("balance", "Reading your connected wallet on Base", "done", `${qtyText(have)} ${symbol}`);
+  if (!(have > 0)) refuse(`Your connected wallet holds no ${symbol} on Base.`);
+  if (!rawAmount) return ask(`How much ${symbol} should I deposit into your True Markets wallet? Your connected wallet holds ${qtyText(have)}. Reply for example “Deposit ${plain(have, market.decimals)} ${symbol} from my connected wallet to my True Markets wallet”.`);
+  const native = isNative(market);
+  const all = /^all$/i.test(rawAmount);
+  // The connected wallet pays the network fee in ETH, so "all" ETH keeps a little back.
+  const amount = all ? plain(native ? have - ETH_RESERVE : have, market.decimals) : amountArg(rawAmount, market.decimals);
+  const n = Number(amount);
+  if (!(n > 0)) refuse(`Your connected wallet holds ${qtyText(have)} ETH, which is about what the network fee needs. Nothing to deposit.`);
+  if (n > have + 1e-9) refuse(`Your connected wallet holds ${qtyText(have)} ${symbol}, less than ${amount}.`);
+  if (native && !all && have - n < 0.00005) refuse(`That would leave no ETH for the network fee. Say “all” to deposit everything except about ${ETH_RESERVE} ETH.`);
+  return emitQuote(ctx, { action: "send", symbol: market.symbol, amount }, [
+    ["Action", "DEPOSIT (to your True Markets wallet)"],
+    ["Asset", `${symbol} · Base`],
+    ["Amount", `${amount} ${symbol}`],
+    ["From", "your connected wallet"],
+    ["To", `your True Markets wallet ${to}`],
+    ["Network fee", native && all ? `Paid by your wallet; about ${ETH_RESERVE} ETH is kept for it` : "Paid by your wallet, shown there before you confirm"],
   ]);
 }
 
@@ -555,7 +610,7 @@ export async function settleLend(user: StoredUser, quoteId: string, decision: "s
   try {
     step("policy", "Checking your wallet link and trading policy again", "running");
     const markets = await loadMarkets();
-    const market = [...stocksOf(markets), usdcOf(markets)!].find((m) => m.symbol === item.symbol);
+    const market = [...stocksOf(markets), usdcOf(markets)!, ETH_MARKET].find((m) => m.symbol === item.symbol);
     if (!market) throw new Error(`${item.symbol} is no longer listed on Aave.`);
     await gate(user, { user, emit, tradesLeft: { n: 0 } } as Ctx, market);
     if (item.action === "borrow" || item.action === "withdraw") {
@@ -566,6 +621,7 @@ export async function settleLend(user: StoredUser, quoteId: string, decision: "s
     step("policy", "Checking your wallet link and trading policy again", "done");
 
     if (item.action === "transfer") return await settleTransfer(user, market, item, step, emit);
+    if (item.action === "send") return await settleSend(user, market, item, quoteId, step, emit);
 
     // Only a repayment still moves tokens as part of the action.
     if (item.move) {
@@ -602,6 +658,23 @@ export async function settleLend(user: StoredUser, quoteId: string, decision: "s
   }
 }
 
+/** After Sign: hands the connected wallet one transfer into the user's own True Markets wallet. The destination comes from the database. */
+async function settleSend(user: StoredUser, market: Market, item: PendingLend, quoteId: string, step: ReturnType<typeof stepper>["step"], emit: (e: AgentEvent) => void): Promise<CmdResult> {
+  const to = tmAddress(user);
+  if (!to) throw new Error("This account has no EVM True Markets wallet to deposit into.");
+  const units = parseUnits(item.amount, market.decimals);
+  step("build", "Preparing the deposit", "running");
+  const have = await walletBalanceText(market.token, evmWallet(user), market.decimals).then(Number).catch(() => undefined);
+  if (have !== undefined && have + 1e-9 < Number(item.amount)) throw new Error(`Your connected wallet holds ${fmt(have, 8)} ${item.symbol}, but ${item.amount} is needed.`);
+  const label = `Send ${item.amount} ${item.symbol} to your True Markets wallet`;
+  const tx: LendTx = isNative(market)
+    ? { to, data: "0x", value: numberToHex(units), label }
+    : { to: market.token, data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to, units] }), value: "0x0", label };
+  step("build", "Preparing the deposit", "done", "1 transaction for your wallet to sign");
+  emit({ type: "txs", quoteId, action: "send", symbol: item.symbol, amount: item.amount, chain: evmChain("base")!, txs: [tx], next: "Your True Markets balance updates shortly, usually within a few minutes." });
+  return { ok: true, text: "Waiting for your wallet to sign 1 transaction." };
+}
+
 /** Step 1 after Sign: the server signs the Gateway transfer and waits for the tokens to arrive. */
 async function settleTransfer(user: StoredUser, market: Market, item: PendingLend, step: ReturnType<typeof stepper>["step"], emit: (e: AgentEvent) => void): Promise<CmdResult> {
   const move = item.move!;
@@ -626,9 +699,9 @@ async function settleTransfer(user: StoredUser, market: Market, item: PendingLen
   const fee = arrived ? Number(move.qty) - (have! - before!) : 0;
   const feeNote = fee > 1e-9 ? ` A network fee of ${qtyText(fee)} ${symbol} was taken from the transfer.` : "";
   const text = !arrived
-    ? `The transfer was sent, but I could not confirm that it arrived. Check your connected wallet in a minute before lending. Do not send the transfer again.`
-    : item.symbol === usdcOf([market])?.symbol
-      ? `Step 1 done: your connected wallet now holds ${qtyText(have!)} ${symbol}.${feeNote}`
+    ? `The transfer was sent, but I could not confirm that it arrived. Check your connected wallet in a minute before using it. Do not send the transfer again.`
+    : !market.collateral
+      ? `Done: your connected wallet now holds ${qtyText(have!)} ${symbol}.${feeNote}`
       : `Step 1 done: your connected wallet now holds ${qtyText(have!)} ${symbol}.${feeNote} Next (step 2): say “Lend ${plain(have!, market.decimals)} ${symbol}”.`;
   emit({ type: "reply", text });
   return { ok: true, text };

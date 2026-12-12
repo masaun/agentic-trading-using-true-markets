@@ -54,8 +54,8 @@ export interface AskOption {
 /** A loan action waiting for the user's decision. The rows are what the quote card shows. */
 export interface LendQuote {
   quoteId: string;
-  /** "transfer" moves tokens from the True Markets wallet to the connected wallet; the rest act on Aave. */
-  action: "transfer" | "deposit" | "withdraw" | "borrow" | "repay";
+  /** "transfer" moves funds from the True Markets wallet to the connected wallet, "send" the other way (ETH, USDC); the rest act on Aave. */
+  action: "transfer" | "send" | "deposit" | "withdraw" | "borrow" | "repay";
   symbol: string;
   amount: string;
   rows: [string, string][];

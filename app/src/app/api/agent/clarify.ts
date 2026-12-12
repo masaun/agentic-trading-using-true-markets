@@ -11,7 +11,7 @@
  *   - hands back the exact `lend` command, so that the model never has to guess.
  */
 import { loadMarkets, loadPosition } from "../lending/aave";
-import { holdings } from "../lending/service";
+import { ETH_MARKET, holdings } from "../lending/service";
 import type { StoredUser } from "../truemarkets/store";
 import type { AskOption } from "./types";
 
@@ -56,6 +56,8 @@ const FILLER = new Set("please pls hey ok okay can you could i want need would l
 export function readRoute(prompt: string): Route | undefined {
   let text = prompt.trim().toLowerCase().replace(/[.!?]+$/, "");
   text = text.replace(POLITE, "");
+  // Base is the only chain here, so naming it changes nothing. Any other chain is left to the model, and refused there.
+  text = text.replace(/\b(?:on|in|via)\s+base(?:\s+(?:network|chain|mainnet))?\b/g, " ");
   const verb = VERBS.find(([re]) => re.test(text))?.[1];
   if (!verb) return undefined;
 
@@ -116,17 +118,27 @@ function implied(r: Route): Route {
   if (into && r.to === "aave") r.from ??= "wallet";
   if (into && r.to === "truemarkets") r.from ??= "wallet";
   if (out && (r.from === "aave" || r.from === "truemarkets")) r.to ??= "wallet";
+  // ETH is never in Aave, so with one end named the other is settled: it is held in the two wallets only.
+  if (r.symbol === "ETH") {
+    if (r.to === "wallet") r.from ??= "truemarkets";
+    if (r.from === "wallet") r.to ??= "truemarkets";
+    if (verb === "deposit") { r.from ??= "wallet"; r.to ??= "truemarkets"; }
+  }
   return r;
 }
 
-type Step = "transfer" | "deposit" | "withdraw";
+type Step = "transfer" | "send" | "deposit" | "withdraw";
 /** The moves the Agent can quote, by their two ends. */
 const ROUTES: { from: Place; to: Place; step: Step; say: (amount: string, symbol: string) => string; what: string }[] = [
-  { from: "truemarkets", to: "wallet", step: "transfer", say: (a, s) => `Move ${a} ${s} from ${SAY.truemarkets} to ${SAY.wallet}`, what: "bStocks and USDC" },
+  { from: "truemarkets", to: "wallet", step: "transfer", say: (a, s) => `Move ${a} ${s} from ${SAY.truemarkets} to ${SAY.wallet}`, what: "ETH, USDC and bStocks" },
   { from: "wallet", to: "aave", step: "deposit", say: (a, s) => `Lend ${a} ${s} from ${SAY.wallet} to Aave`, what: "bStocks" },
   { from: "aave", to: "wallet", step: "withdraw", say: (a, s) => `Withdraw ${a} ${s} from Aave to ${SAY.wallet}`, what: "bStocks" },
+  { from: "wallet", to: "truemarkets", step: "send", say: (a, s) => `Deposit ${a} ${s} from ${SAY.wallet} to ${SAY.truemarkets}`, what: "ETH and USDC" },
 ];
-const OTHER_ASSETS = "For other assets, such as ETH, open the wallet menu: Withdraw sends from your True Markets wallet to your connected wallet, and Deposit sends the other way.";
+const OTHER_ASSETS = "For other tokens or other chains, open the wallet menu: Withdraw and Deposit.";
+/** Which assets each move can carry. ETH is only ever moved between the two wallets: Aave takes bStocks as collateral. */
+const carries = (step: Step, symbol: string, bStock: boolean, usdc: boolean) =>
+  step === "transfer" ? bStock || usdc || symbol === "ETH" : step === "send" ? usdc || symbol === "ETH" : bStock;
 
 const qty = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 8 });
 const MAX_OPTIONS = 8;
@@ -144,7 +156,7 @@ const ends = (r: Route) => `${r.from ? PLACE[r.from] : "somewhere"} → ${r.to ?
 /** What to do with a prompt that moves funds between the three places. Read-only: it quotes and moves nothing. */
 export async function planRoute(user: StoredUser, r: Route): Promise<Plan | undefined> {
   const markets = await loadMarkets();
-  const known = (s: string) => markets.find((m) => m.symbol.toUpperCase() === s);
+  const isStock = (s: string) => markets.some((m) => m.symbol.toUpperCase() === s && !/^USDC?$/i.test(m.symbol));
   const bStocks = markets.filter((m) => !/^USDC?$/i.test(m.symbol));
   // An amount in dollars can only be USDC. "Withdraw $5 of NVDAC" is for the model.
   if (r.dollars && r.symbol && r.symbol !== "USDC") return undefined;
@@ -158,11 +170,13 @@ export async function planRoute(user: StoredUser, r: Route): Promise<Plan | unde
   if (r.from && r.to) {
     const route = ROUTES.find((x) => x.from === r.from && x.to === r.to);
     if (route) {
-      if (symbol && !known(symbol)) {
-        // Only the True Markets wallet holds other assets, and the wallet menu moves them.
-        return { kind: "explain", text: r.from === "truemarkets"
-          ? `I can't move ${symbol} from ${PLACE.truemarkets} here: I only move bStocks (${bStocks.map((m) => m.symbol.toUpperCase()).join(", ")}) and USDC. ${OTHER_ASSETS} Nothing has been moved.`
-          : `${symbol} is not a bStock that Aave V4 lists on Base (${bStocks.map((m) => m.symbol.toUpperCase()).join(", ")}). Nothing has been moved.` };
+      if (symbol && !carries(route.step, symbol, isStock(symbol), symbol === "USDC")) {
+        const stocks = bStocks.map((m) => m.symbol.toUpperCase()).join(", ");
+        return { kind: "explain", text: symbol === "ETH"
+          ? `ETH can't go into or out of Aave: its Coinbase Stocks market takes bStocks (${stocks}) as collateral only. ETH can move between ${PLACE.truemarkets} and ${PLACE.wallet}. Nothing has been moved.`
+          : route.step === "transfer" || route.step === "send"
+            ? `I can't move ${symbol} ${route.step === "send" ? "into" : "out of"} ${PLACE.truemarkets} here: I move ${route.what}${route.step === "transfer" ? ` (bStocks: ${stocks})` : ""} only. ${OTHER_ASSETS} Nothing has been moved.`
+            : `${symbol} is not a bStock that Aave V4 lists on Base (${stocks}). Nothing has been moved.` };
       }
       if (symbol && r.amount) {
         return { kind: "run", command: ["lend", route.step, symbol, r.amount] };
@@ -173,16 +187,14 @@ export async function planRoute(user: StoredUser, r: Route): Promise<Plan | unde
     if (r.from === "truemarkets" && r.to === "aave") {
       return stepwise(user, markets, r, [ROUTES[0]], `I can't move funds from ${PLACE.truemarkets} straight into Aave. It takes two orders: first move them to ${PLACE.wallet}, then lend them from there.`);
     }
-    if (r.from === "aave" && r.to === "truemarkets") {
-      return stepwise(user, markets, r, [ROUTES[2]], `I can't move funds from Aave straight to ${PLACE.truemarkets}. First withdraw them to ${PLACE.wallet}, then use Deposit in the wallet menu to send them to your True Markets wallet.`);
-    }
-    // connected wallet -> True Markets wallet
-    return { kind: "explain", text: `I can't send funds from ${PLACE.wallet} to ${PLACE.truemarkets}. Open the wallet menu and use Deposit. Nothing has been moved.` };
+    return stepwise(user, markets, r, [ROUTES[2]], `I can't move funds from Aave straight to ${PLACE.truemarkets}. First withdraw them to ${PLACE.wallet}, then deposit them from there into your True Markets wallet.`);
   }
 
   // 2. An end is unknown. Ask, offering each move that fits what was said.
   const fits = ROUTES.filter((x) => (!r.from || x.from === r.from) && (!r.to || x.to === r.to)
-    && (r.verb !== "withdraw" || x.step !== "deposit") && (r.verb !== "deposit" && r.verb !== "lend" || x.step === "deposit"));
+    && (r.verb !== "withdraw" || (x.step !== "deposit" && x.step !== "send"))
+    && (r.verb !== "deposit" || x.step === "deposit" || x.step === "send")
+    && (r.verb !== "lend" || x.step === "deposit"));
   return choose(user, markets, r, fits);
 }
 
@@ -193,7 +205,7 @@ export async function planRoute(user: StoredUser, r: Route): Promise<Plan | unde
 function clashing(r: Route): { routes: typeof ROUTES; text: string } | undefined {
   const { verb, from, to } = r;
   if (from && from === to) return { routes: ROUTES, text: `You named ${PLACE[from]} for both ends.` };
-  if (verb === "withdraw" && to && to !== "wallet") return { routes: ROUTES, text: `“Withdraw” pays out to your connected wallet, but you named ${PLACE[to]}. To put funds into Aave, that is “lend”.` };
+  if (verb === "withdraw" && to && to !== "wallet") return { routes: ROUTES, text: `“Withdraw” pays out to your connected wallet, but you named ${PLACE[to]}. Putting funds into Aave is “lend”, and into your True Markets wallet is “deposit”.` };
   if (verb === "withdraw" && from === "wallet") return { routes: ROUTES, text: `“Withdraw” takes funds out of your True Markets wallet or Aave, not out of your connected wallet. Lending moves funds from it.` };
   if (verb === "deposit" && from === "aave") return { routes: [ROUTES[2]], text: `“Deposit” puts funds in, and funds in Aave can only be withdrawn to your connected wallet.` };
   if (verb === "deposit" && from === "truemarkets" && (!to || to === "wallet")) return { routes: [ROUTES[0]], text: `From your True Markets wallet, funds go to your connected wallet first. Aave takes them only from there, so lending is a second order.` };
@@ -205,8 +217,8 @@ function clashing(r: Route): { routes: typeof ROUTES; text: string } | undefined
 /** One button per balance that one of the moves can act on. `lead` replaces the usual first sentence. */
 async function choose(user: StoredUser, markets: Awaited<ReturnType<typeof loadMarkets>>, r: Route, routes: typeof ROUTES, lead?: string): Promise<Plan | undefined> {
   const symbol = r.dollars ? "USDC" : r.symbol;
-  if (symbol && !markets.some((m) => m.symbol.toUpperCase() === symbol)) {
-    return { kind: "explain", text: `I only move bStocks and USDC here, and ${symbol} is neither. ${OTHER_ASSETS} Nothing has been moved.` };
+  if (symbol && !routes.some((x) => carries(x.step, symbol, markets.some((m) => m.symbol.toUpperCase() === symbol && !/^USDC?$/i.test(m.symbol)), symbol === "USDC"))) {
+    return { kind: "explain", text: `I can't move ${symbol} that way. I move ETH, USDC and bStocks between your wallets, and bStocks into and out of Aave. ${OTHER_ASSETS} Nothing has been moved.` };
   }
   const wanted = (s: string) => !symbol || s === symbol;
   const amount = r.amount ?? "all";
@@ -214,20 +226,21 @@ async function choose(user: StoredUser, markets: Awaited<ReturnType<typeof loadM
   let unread = false;
 
   const stocks = markets.filter((m) => !/^USDC?$/i.test(m.symbol));
-  const held = routes.some((x) => x.from !== "aave") ? await holdings(user, markets) : [];
+  const held = routes.some((x) => x.from !== "aave") ? await holdings(user, [...markets, ETH_MARKET]) : [];
   const position = routes.some((x) => x.from === "aave") ? await loadPosition(user.externalWallet as `0x${string}`).catch(() => undefined) : undefined;
   unread = routes.some((x) => x.from === "aave") && !position;
 
   for (const x of routes) {
+    const fit = (s: string) => carries(x.step, s, stocks.some((m) => m.symbol.toUpperCase() === s), s === "USDC");
     if (x.from === "truemarkets") {
       for (const h of held) {
         const s = h.market.symbol.toUpperCase();
-        if (h.tm > 0 && wanted(s) && (!r.dollars || s === "USDC")) options.push({ label: `${PLACE.truemarkets} → ${PLACE.wallet}: ${amount} ${s} (holds ${qty(h.tm)})`, prompt: x.say(amount, s) });
+        if (h.tm > 0 && wanted(s) && fit(s) && (!r.dollars || s === "USDC")) options.push({ label: `${PLACE.truemarkets} → ${PLACE.wallet}: ${amount} ${s} (holds ${qty(h.tm)})`, prompt: x.say(amount, s) });
       }
     } else if (x.from === "wallet") {
       for (const h of held) {
         const s = h.market.symbol.toUpperCase();
-        if (h.wallet > 0 && wanted(s) && stocks.includes(h.market)) options.push({ label: `${PLACE.wallet} → Aave V4: ${amount} ${s} (holds ${qty(h.wallet)})`, prompt: x.say(amount, s) });
+        if (h.wallet > 0 && wanted(s) && fit(s) && (!r.dollars || s === "USDC")) options.push({ label: `${PLACE.wallet} → ${x.to === "aave" ? "Aave V4" : PLACE.truemarkets}: ${amount} ${s} (holds ${qty(h.wallet)})`, prompt: x.say(amount, s) });
       }
     } else {
       for (const s of position?.supplies ?? []) {
@@ -243,15 +256,15 @@ async function choose(user: StoredUser, markets: Awaited<ReturnType<typeof loadM
   const open = lead ? `${lead} What should I do?` : !r.from && !r.to ? `Where should I ${verbs[r.verb]} ${what} from, and where to?`
     : !r.from ? `Where should I ${verbs[r.verb]} ${what} from? It would go to ${PLACE[r.to!]}.`
     : !r.to ? `Where should I ${verbs[r.verb]} ${what} to? It would come from ${PLACE[r.from]}.`
-    : `Which ${what}, and how much, should I move (${ends(r)})?`;
+    : r.symbol ? `How much ${what} should I move (${ends(r)})?` : `Which asset, and how much, should I move (${ends(r)})?`;
   // "Deposit" can also mean sending funds to the True Markets wallet, which only the wallet menu does.
-  const depositNote = r.verb === "deposit" && !r.to && !lead ? ` To deposit into your True Markets wallet, use Deposit in the wallet menu.` : "";
+  const depositNote = "";
   if (!options.length) {
-    return { kind: "explain", text: `${lead ? `${lead} ` : ""}I found no ${what} to move${lead ? "" : ` (${ends(r)})`}.${unreadNote} I move bStocks and USDC from ${PLACE.truemarkets} to ${PLACE.wallet}, bStocks from ${PLACE.wallet} into Aave, and bStock collateral from Aave back to ${PLACE.wallet}. ${OTHER_ASSETS} Nothing has been moved.` };
+    return { kind: "explain", text: `${lead ? `${lead} ` : ""}I found no ${what} to move${lead ? "" : ` (${ends(r)})`}.${unreadNote} I move ETH, USDC and bStocks between ${PLACE.truemarkets} and ${PLACE.wallet}, bStocks from ${PLACE.wallet} into Aave, and bStock collateral from Aave back to ${PLACE.wallet}. ${OTHER_ASSETS} Nothing has been moved.` };
   }
   return {
     kind: "ask",
-    question: `${open}${unreadNote} Pick one below, or type the full order with both ends, for example “Move 1 NVDAC from my True Markets wallet to my connected wallet”.${depositNote} For ETH and other assets, use the wallet menu. Nothing has been moved.`,
+    question: `${open}${unreadNote} Pick one below, or type the full order with both ends, for example “Move 1 NVDAC from my True Markets wallet to my connected wallet”.${depositNote} For other tokens or chains, use the wallet menu. Nothing has been moved.`,
     options: options.slice(0, MAX_OPTIONS),
   };
 }

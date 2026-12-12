@@ -305,11 +305,12 @@ Funds move between three places. "Withdraw", "deposit", "move" and "lend" name n
 
 | From → to | What the Agent does | Command |
 | --- | --- | --- |
-| True Markets wallet → connected wallet | bStocks and USDC | `lend transfer` |
+| True Markets wallet → connected wallet | **ETH**, USDC and bStocks | `lend transfer` |
+| Connected wallet → True Markets wallet | **ETH** and USDC. Your wallet sends it | `lend send` |
 | Connected wallet → Aave V4 | bStocks, as collateral | `lend deposit` |
 | Aave V4 → connected wallet | bStock collateral | `lend withdraw` |
-| True Markets wallet → connected wallet, any other asset (ETH, …) | Not by chat. Says so, and points to **Withdraw** in the wallet menu | none |
-| Connected wallet → True Markets wallet | Not by chat. Points to **Deposit** in the wallet menu | none |
+| Any other token, or another chain | Not by chat. Says so, and points to **Withdraw** / **Deposit** in the wallet menu | none |
+| ETH into or out of Aave ("Lend ETH") | Explains: Aave's Coinbase Stocks market takes bStocks as collateral only | none |
 | True Markets wallet ⇄ Aave V4 directly | Explains the two orders through the connected wallet, and offers the first | none |
 
 The verb settles an end only where there is no other choice:
@@ -317,6 +318,8 @@ The verb settles an end only where there is no other choice:
 | Prompt | Read as |
 | --- | --- |
 | "Lend / supply …" | connected wallet → Aave V4 |
+| "… ETH" with one end named | The other end is the other wallet: ETH is never in Aave |
+| "Deposit … to my True Markets wallet" | connected wallet → True Markets wallet |
 | "… into Aave", "Deposit … into Aave" | from the connected wallet |
 | "Withdraw …" | paid to the connected wallet |
 | "… from Aave", "… my NVDAC collateral" | from Aave V4, to the connected wallet |
@@ -341,9 +344,10 @@ A verb that contradicts an end is never guessed. The Agent asks, offering the mo
 | You say | What is unclear | The options offered |
 | --- | --- | --- |
 | "Withdraw funds" / "Move funds to connected wallet" | Where from, which asset, how much | One per balance: each bStock or USDC in your True Markets wallet, and each bStock you can withdraw from Aave |
-| "Deposit funds" | Where to | Each bStock in your connected wallet to lend. For the True Markets wallet it points to **Deposit** in the wallet menu |
+| "Deposit funds" | Where to | Each bStock in your connected wallet to lend, and ETH or USDC to deposit into the True Markets wallet |
 | "Withdraw 2 TSLAC" | Where from | "2 TSLAC" from the True Markets wallet or from Aave, whichever hold it |
-| "Withdraw all ETH balance from my True Markets wallet" | Nothing: the Agent cannot move ETH | None. It says so and points to **Withdraw** in the wallet menu |
+| "Withdraw all ETH balance to my connected wallet on Base" | Nothing. ETH is held only in the two wallets, so the source is the True Markets wallet | None. It quotes `lend transfer ETH all` |
+| "Move ETH" | Which direction | ETH from the True Markets wallet to the connected wallet, or the other way |
 | "Buy $50 of SPY" | [Which chain](#choosing-a-chain) | Each chain that lists the ticker |
 | "Buy $50 of AAPL", listed only as `AAPLC`, `AAPLX`, … | Which token | The same order with each listed symbol |
 | Anything else the AI model cannot understand | Whatever is missing | Options written by the model, when the possible answers are known; otherwise an open question |

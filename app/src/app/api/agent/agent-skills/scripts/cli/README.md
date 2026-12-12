@@ -42,6 +42,8 @@ npm run cli -- orders --limit 5                         # status and explorer li
 npm run cli -- lend markets                             # bStocks Aave V4 accepts on Base, and what you hold
 npm run cli -- lend positions                           # collateral, debt, health factor
 npm run cli -- lend transfer NVDAC 0.5                  # flow 1: True Markets -> connected wallet (quote only)
+npm run cli -- lend transfer ETH all                    # ETH: True Markets -> connected wallet (quote only)
+npm run cli -- lend send ETH 0.01                       # the reverse: connected wallet -> True Markets wallet
 npm run cli -- lend deposit NVDAC 0.5                   # flow 2: lend it as collateral (quote only)
 npm run cli -- lend borrow USDC 100                     # flow 3: a quote only, signed in the web app
 ```

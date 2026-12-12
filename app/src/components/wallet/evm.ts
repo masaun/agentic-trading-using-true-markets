@@ -72,11 +72,11 @@ export async function sendDeposit(provider: Eip1193Provider, { asset, owner, to,
 }
 
 /** Asks the signed-in wallet to send a contract call on `chain`. Resolves with the tx hash. */
-export async function sendCall(provider: Eip1193Provider, { chain, owner, to, data }: { chain: EvmChain; owner: Address; to: Address; data: Hex }): Promise<Hex> {
+export async function sendCall(provider: Eip1193Provider, { chain, owner, to, data, value = "0x0" }: { chain: EvmChain; owner: Address; to: Address; data: Hex; value?: Hex }): Promise<Hex> {
   const active = await requestAccount(provider);
   if (!isAddressEqual(active, owner)) throw new Error(`Switch your wallet to the account you signed in with (${owner}).`);
   await switchChain(provider, chain);
-  return provider.request({ method: "eth_sendTransaction", params: [{ from: owner, to, data, value: "0x0" }] });
+  return provider.request({ method: "eth_sendTransaction", params: [{ from: owner, to, data, value }] });
 }
 
 /** Waits up to two minutes for the receipt. "pending" means it has not been mined yet, not that it failed. */

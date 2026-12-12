@@ -97,7 +97,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
       const label = `Confirm in your wallet (${i + 1}/${e.txs.length}): ${tx.label}`;
       upsertStep(id, { type: "step", id: `wtx${i}`, label, status: "running" });
       try {
-        const hash = await sendCall(wallet.provider, { chain: e.chain, owner: address, to: tx.to, data: tx.data });
+        const hash = await sendCall(wallet.provider, { chain: e.chain, owner: address, to: tx.to, data: tx.data, value: tx.value as `0x${string}` });
         sent.push({ chain: "base", hash, url: e.chain.explorer ? `${e.chain.explorer}/tx/${hash}` : undefined });
         upsertStep(id, { type: "step", id: `wtx${i}`, label, status: "running", detail: "Waiting for the transaction to be mined" });
         const status = await waitForReceipt(wallet.provider, e.chain, hash);
@@ -205,7 +205,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
               )}
               {t.lend && !t.lendDone && (
                 <div className="quote">
-                  <div className="quote-title">{t.lend.action === "transfer" ? "Transfer quote · True Markets wallet → connected wallet" : "Loan quote · Aave V4 on Base"} · review before signing</div>
+                  <div className="quote-title">{t.lend.action === "transfer" ? "Transfer quote · True Markets wallet → connected wallet" : t.lend.action === "send" ? "Deposit quote · connected wallet → True Markets wallet" : "Loan quote · Aave V4 on Base"} · review before signing</div>
                   <table className="result"><tbody>
                     {t.lend.rows.map(([k, v]) => <tr key={k}><th>{k}</th><td>{v}</td></tr>)}
                     <tr><th>Quote expires</th><td>{new Date(t.lend.expiresAt).toLocaleTimeString()}</td></tr>
@@ -219,12 +219,14 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
                   {t.decided === "cancelled" && <div className="note">Cancelled. Nothing was executed.</div>}
                   {!t.decided && <div className="note">{t.lend.action === "transfer"
                     ? "⚠ Real transaction: Sign moves real funds to your connected wallet."
+                    : t.lend.action === "send"
+                    ? "⚠ Real transaction: Sign opens your wallet to send real funds to your True Markets wallet."
                     : "⚠ Real transactions: Sign moves real funds, and your connected wallet will ask you to confirm each Aave transaction. Borrowing can lead to liquidation."}</div>}
                 </div>
               )}
               {t.lendDone && (
                 <div className="quote">
-                  <div className="quote-title">Loan action sent · Aave V4 on Base</div>
+                  <div className="quote-title">{t.lendDone.action === "send" ? "Deposit sent · connected wallet → True Markets wallet" : "Loan action sent · Aave V4 on Base"}</div>
                   <table className="result"><tbody>
                     <tr><th>Action</th><td>{t.lendDone.action.toUpperCase()}</td></tr>
                     <tr><th>Amount</th><td>{t.lendDone.amount} {t.lendDone.symbol}</td></tr>

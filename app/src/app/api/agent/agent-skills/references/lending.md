@@ -46,10 +46,11 @@ It asks in the chat and waits for "yes" or "no" (5 minutes). The server reads th
 
 | From → to | Command | Prompt that names both ends |
 | --- | --- | --- |
-| True Markets wallet → connected wallet (bStocks, USDC) | `lend transfer NVDAC all` | "Move all NVDAC from my True Markets wallet to my connected wallet" |
+| True Markets wallet → connected wallet (ETH, USDC, bStocks) | `lend transfer NVDAC all`, `lend transfer ETH all` | "Move all NVDAC from my True Markets wallet to my connected wallet" |
+| Connected wallet → True Markets wallet (ETH, USDC) | `lend send ETH 0.01` | "Deposit 0.01 ETH from my connected wallet to my True Markets wallet" |
 | Connected wallet → Aave | `lend deposit NVDAC all` | "Lend all NVDAC from my connected wallet to Aave" |
 | Aave → connected wallet | `lend withdraw TSLAC all` | "Withdraw all TSLAC from Aave to my connected wallet" |
-| Other assets (ETH, …), or into the True Markets wallet | none | The wallet menu: **Withdraw** / **Deposit** |
+| Other tokens, other chains, ETH in or out of Aave | none | The wallet menu: **Withdraw** / **Deposit**. ETH is never lent |
 
 Unclear (asks, one button per choice): "Withdraw funds", "Deposit funds", "Move funds to my connected wallet", "Withdraw 2 TSLAC".
 

@@ -117,8 +117,8 @@
   <path class="l d" marker-end="url(#a)" d="M24 250 H10 V678 H24"/>
   <rect x="552" y="778" width="396" height="136" rx="8" class="box ag"/>
   <text x="566" y="800" class="h">Lending · app/api/lending (service.ts, aave.ts)</text>
-  <text x="566" y="818" class="t">tmcli lend: ① transfer · ② deposit · ③ borrow</text>
-  <text x="566" y="836" class="t">repay · withdraw · markets · positions. Base only</text>
+  <text x="566" y="818" class="t">lend: ① transfer (ETH, USDC, bStocks) ② deposit ③ borrow</text>
+  <text x="566" y="836" class="t">repay · withdraw · send (ETH, USDC) · markets · positions</text>
   <text x="566" y="852" class="t">Risky or unsure: asks, and waits for "yes" in the chat</text>
   <text x="566" y="868" class="s">Floor 1.50 (below: approval) · below 1.05: refused</text>
   <text x="566" y="884" class="s">① Sign: the server signs a Gateway transfer</text>

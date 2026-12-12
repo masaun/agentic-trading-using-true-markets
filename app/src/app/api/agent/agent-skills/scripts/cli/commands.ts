@@ -532,9 +532,9 @@ export const COMMANDS: Command[] = [
   },
   {
     name: "lend", mutating: true,
-    summary: "Lend and borrow against bStocks (Coinbase tokenized stocks) on Aave V4, Base mainnet only, in three separate steps: (1) transfer: True Markets wallet -> connected wallet, (2) deposit: connected wallet -> Aave as collateral, (3) borrow USDC. withdraw takes collateral back from Aave; repay pays debt. markets / positions are read-only. The others QUOTE an action that the wallet owner signs (chat Sign button). A risky or uncertain request asks the user to approve first.",
-    usage: "lend <markets | positions | transfer SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT|all | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>",
-    examples: ["lend markets", "lend positions", "lend transfer NVDAC 0.5", "lend deposit NVDAC 0.5", "lend deposit NVDAC all", "lend borrow USDC 50", "lend repay USDC all", "lend withdraw NVDAC 0.5"],
+    summary: "Lend and borrow against bStocks (Coinbase tokenized stocks) on Aave V4, Base mainnet only, in three separate steps: (1) transfer: True Markets wallet -> connected wallet (bStocks, USDC, ETH; `send` is the reverse for ETH and USDC), (2) deposit: connected wallet -> Aave as collateral, (3) borrow USDC. withdraw takes collateral back from Aave; repay pays debt. markets / positions are read-only. The others QUOTE an action that the wallet owner signs (chat Sign button). A risky or uncertain request asks the user to approve first.",
+    usage: "lend <markets | positions | transfer SYMBOL AMOUNT|all | send SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT|all | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>",
+    examples: ["lend markets", "lend positions", "lend transfer NVDAC 0.5", "lend transfer ETH all", "lend send ETH 0.01", "lend deposit NVDAC 0.5", "lend deposit NVDAC all", "lend borrow USDC 50", "lend repay USDC all", "lend withdraw NVDAC 0.5"],
     run: lend,
   },
   { name: "account", summary: "Show the connected account and its Solana/EVM wallet addresses.", usage: "account", examples: ["account"], run: account },

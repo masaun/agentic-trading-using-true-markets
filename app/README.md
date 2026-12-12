@@ -505,7 +505,7 @@ bStocks (Coinbase tokenized stocks) as collateral and USDC as the loan, on Aave 
 
 | Flow | Command | Quote holds | After **Sign** |
 | --- | --- | --- | --- |
-| 1. Move | `lend transfer SYMBOL AMOUNT\|all` | The prepared Gateway transfer | The server signs and executes it, then waits up to 60 seconds for the balance (`settleTransfer`) |
+| 1. Move | `lend transfer SYMBOL AMOUNT\|all` (bStocks, USDC, **ETH**) | The prepared Gateway transfer | The server signs and executes it, then waits up to 60 seconds for the balance (`settleTransfer`) |
 | 2. Lend | `lend deposit SYMBOL AMOUNT\|all` | Symbol and amount, or `all` for the connected wallet's whole balance | The connected wallet sends approve, then supply. Nothing is moved from the True Markets wallet |
 | 3. Borrow | `lend borrow USDC AMOUNT` | Amount, and the health factor the user approved, if any | The connected wallet sends the borrow |
 
@@ -855,9 +855,11 @@ The Agent asks instead of guessing. An `options` event makes the chat show one b
 | While a question is open | A clear order still runs at once. An unclear one is left to the LLM, so the model that asked reads the answer. A chain name also goes to the model unless an order is waiting for a chain |
 | Routes | `readRoute` reads the verb and both ends (`from` / `to`: True Markets wallet, connected wallet, Aave V4). The verb settles an end only where one choice is left (see the [root README](../README.md#where-funds-come-from-and-where-they-go)). `planRoute` then returns `run` (the exact `lend transfer\|deposit\|withdraw`, the LLM is not called), `ask` or `explain` |
 | Contradictions | `clashing()` catches a verb that does not fit an end ("withdraw … to Aave", "deposit … from my True Markets wallet", "lend … from Aave", the same place twice) and asks with the moves that exist. Nothing is implied for them |
-| Not by chat | `lend transfer ETH` is never run: other assets than bStocks and USDC, and a move into the True Markets wallet, are explained with a pointer to the wallet menu. `lend` itself also refuses a transfer of such an asset, naming the wallet menu |
+| ETH | `ETH_MARKET` in [service.ts](src/app/api/lending/service.ts) is ETH shaped like a market, so `lend transfer ETH` reuses the Gateway transfer (the policy treats it as crypto). It is never lent: `lend deposit\|withdraw\|borrow\|repay` refuse it, and `planRoute` explains. Only ETH settles the other end by itself, because it is held in the two wallets only |
+| `lend send` | Connected wallet → True Markets wallet, ETH and USDC only (the Gateway deposits stablecoins and native coins). `quoteSend` reads the connected wallet's balance on Base. After Sign, `settleSend` returns one transaction for the connected wallet: a plain ETH transfer, or an ERC-20 `transfer`, to the EVM address in the database, never one from the request. `all` ETH keeps `ETH_RESERVE` (0.0003 ETH) for the network fee |
+| Other tokens, other chains | Explained, with a pointer to the wallet menu. `lend` refuses them too, naming it |
 | Left to the LLM | A sentence with words the route reader does not know, such as another destination or "How do I withdraw?" |
-| Nothing to offer | The Agent says it found nothing it can withdraw, and points to **Withdraw** in the wallet menu |
+| Nothing to offer | The Agent says it found nothing it can move, and points to the wallet menu for other assets |
 | Balances unreadable | If the Aave markets cannot be loaded, the request goes on to the LLM. If only the Aave position fails, the question says so |
 | Funds | Asking is read-only. A clicked option still ends in a quote that needs **Sign** |
 
@@ -901,7 +903,7 @@ The Agent asks instead of guessing. An `options` event makes the chat show one b
 | 2026-11-27 | A stand-in Gateway enforcing the published request rules; the contract on a local chain with Base's chain ID | Sizing and venue, each policy rule, 24-hour usage and paging, saving and reading on Base through a test wallet in a browser, refusal when Base is unreadable |
 | 2026-12-08 | The live Aave V4 API (read-only, a wallet with no position) | Base is listed; reserves, collateral factors and the plan for a deposit (approve, then supply) and an insufficient balance; the `preview` health-factor shape; chain detection in lending prompts. The production build compiled, and the two lending routes answer `401` without a session. The Lending page and the chat flow were not exercised in a browser |
 | 2026-12-10 | A script with stand-in wallet, Gateway, Aave and database modules, running the real agent (local parser) and lending code | The three flows; each approval question for a short balance, a high fee, an ambiguous withdraw and a risky or unchecked borrow; yes, no and a stale yes; refusal under 1.05 and when Aave says unsafe. Type check passed. Not run in a browser, with NEAR AI or with live funds |
-| 2026-12-12 | A script with stand-in Aave and balance modules, running the real route reader and planner | "Withdraw all ETH balance from True Market wallet" is explained, not sent to Aave; a range of phrasings of withdraw, deposit, move and lend; each offered option reads back as a command that runs. Type check passed. Not run in a browser or with NEAR AI |
+| 2026-12-12 | A script with stand-in Aave and balance modules, running the real route reader and planner | "Withdraw all ETH balance to connected wallet on Base" and the "True Market wallet" spelling run `lend transfer ETH all`; "Deposit … ETH to my True Markets wallet" runs `lend send ETH …`; "Lend ETH" and "Withdraw ETH from Aave" are explained; a range of withdraw, deposit, move and lend phrasings; each offered option reads back as a command that runs. Type check passed. `quoteSend` / `settleSend` and the new Chat wiring were **not** run: not in a browser, with a funded wallet, or with live True Markets credentials |
 | 2026-11-28 | An in-memory PostgreSQL (PGlite) and a stand-in Gateway | Setup, migration, encryption, single use, locks, account creation, signing, withdrawal |
 
 | Not yet verified | Detail |

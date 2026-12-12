@@ -17,12 +17,13 @@ const LOAN_QUOTE_READY = "Here is your loan quote. Review it and click Sign: you
 const NOT_UNDERSTOOD = "I'm not sure what you mean. What would you like to do? Pick one below, or type an order such as “Buy $50 of SPY on Base”.";
 /** What the local parser offers when it understands nothing. Each is a message it can read. */
 const STARTERS = ["Show my balances", "Show my recent orders", "Show my loan position", "Show my trading policy", "Withdraw funds"];
-const MOVE_QUOTE_READY = "Here is your transfer quote (step 1). Review it and click Sign to move the tokens to your connected wallet, or Cancel.";
+const MOVE_QUOTE_READY = "Here is your transfer quote. Review it and click Sign to move the funds to your connected wallet, or Cancel.";
+const SEND_QUOTE_READY = "Here is your deposit quote. Review it and click Sign: your connected wallet will then ask you to confirm the transfer to your True Markets wallet. Or Cancel.";
 
 /** The reply after a `lend` command that ran without the LLM. */
 function loanReply(r: CmdResult): string {
   const quoted = r.data as { awaitingUserSignature?: boolean; action?: string } | undefined;
-  return quoted?.awaitingUserSignature ? (quoted.action === "transfer" ? MOVE_QUOTE_READY : LOAN_QUOTE_READY) : r.text;
+  return quoted?.awaitingUserSignature ? (quoted.action === "transfer" ? MOVE_QUOTE_READY : quoted.action === "send" ? SEND_QUOTE_READY : LOAN_QUOTE_READY) : r.text;
 }
 
 /** `trade` stopped to ask the user for a chain or an exact symbol. Only the user can answer, so the run ends there. */
