@@ -12,6 +12,7 @@
     "cli": "node src/app/api/agent/agent-skills/scripts/cli/tmcli.mjs"
   },
   "dependencies": {
+    "@aave/client": "^7.1.0",
     "@scure/base": "~1.2.6",
     "lightweight-charts": "4.2.3",
     "next": "15.5.9",

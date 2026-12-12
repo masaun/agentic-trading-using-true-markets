@@ -5,7 +5,7 @@ import { createChart, type IChartApi, type ISeriesApi, type UTCTimestamp } from 
 import type { HoldingKind, PortfolioView } from "@/app/api/truemarkets/portfolio";
 import AssetLogo from "./AssetLogo";
 import { ConnectPrompt, FundsButtons } from "./ConnectButton";
-import { History } from "./Panels";
+import { HISTORY_TABS, LendingHistory, TradingHistory } from "./Panels";
 import type { Account } from "./types";
 import { REFRESH } from "./useQuotes";
 import { useWallet } from "./wallet/WalletContext";
@@ -23,7 +23,7 @@ const KINDS: { id: HoldingKind; label: string }[] = [
   { id: "cash", label: "Cash" },
   { id: "stock", label: "Stocks" },
   { id: "etf", label: "ETFs" },
-  { id: "other", label: "Other" },
+  { id: "other", label: "Crypto & other" },
 ];
 /** Holdings worth less than this are "dust". Cash, stocks and ETFs are never treated as dust. */
 const DUST = 1;
@@ -66,7 +66,7 @@ function ValueChart({ points }: { points: { time: number; value: number }[] }) {
   return <div className="pf-chart" ref={box} />;
 }
 
-/** Value over time, allocation, holdings and order history of the connected account. */
+/** Value over time, allocation, holdings (both wallets), trading history and lending history of the connected account. */
 export default function Portfolio({ account, onSelect }: {
   account: Account | null; onSelect: (symbol: string) => void;
 }) {
@@ -74,7 +74,7 @@ export default function Portfolio({ account, onSelect }: {
   const [state, setState] = useState<{ userId: string; view: PortfolioView } | null>(null);
   const [error, setError] = useState("");
   const [range, setRange] = useState<Range>("1M");
-  const [tab, setTab] = useState<"balances" | "orders">("balances");
+  const [tab, setTab] = useState<"balances" | "trading" | "lending">("balances");
   const [hideDust, setHideDust] = useState(true);
   const userId = account?.userId;
   const wanted = useRef(userId);
@@ -197,8 +197,8 @@ export default function Portfolio({ account, onSelect }: {
 
       <section className="pf-activity">
         <div className="pf-tabs">
-          {([["balances", "Balances"], ["orders", "Order History"]] as const).map(([id, label]) => (
-            <button key={id} className={tab === id ? "on" : ""} aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</button>
+          {([["balances", "Balances", "Both wallets: the True Markets gateway wallet and the connected wallet"], ...HISTORY_TABS.map((t) => [t.id, t.label, t.hint] as const)] as const).map(([id, label, hint]) => (
+            <button key={id} className={tab === id ? "on" : ""} aria-pressed={tab === id} title={hint} onClick={() => setTab(id)}>{label}</button>
           ))}
           <div className="spacer" />
           {tab === "balances" && (
@@ -208,9 +208,11 @@ export default function Portfolio({ account, onSelect }: {
           )}
         </div>
         {!account ? (
-          placeholder("Connect Wallet Required", tab === "balances" ? "Connect your wallet to view your token balances" : "Connect your wallet to view your orders")
-        ) : tab === "orders" ? (
-          <div className="pf-scroll"><History account={account} embedded /></div>
+          placeholder("Connect Wallet Required", tab === "balances" ? "Connect your wallet to view your token balances" : tab === "trading" ? "Connect your wallet to view your orders" : "Connect your wallet to view your lending history")
+        ) : tab === "trading" ? (
+          <div className="pf-scroll"><TradingHistory account={account} /></div>
+        ) : tab === "lending" ? (
+          <div className="pf-scroll"><LendingHistory account={account} /></div>
         ) : !view ? (
           placeholder("", "")
         ) : (
@@ -227,12 +229,12 @@ export default function Portfolio({ account, onSelect }: {
                       <AssetLogo symbol={h.symbol} icon={h.icon} size={32} />
                       <span className="asset-id">
                         <b>{h.symbol}</b>
-                        <span className="asset-sub">{[h.name, h.chain].filter(Boolean).join(" · ")}</span>
+                        <span className="asset-sub">{[h.name, h.chain, h.source === "connected" ? "Connected wallet" : "TM gateway"].filter(Boolean).join(" · ")}</span>
                       </span>
                     </>
                   );
                   return (
-                    <tr key={`${h.symbol}@${h.chain}`} className={tradeable ? "link-row" : undefined} onClick={tradeable ? () => onSelect(h.symbol) : undefined}>
+                    <tr key={`${h.source}:${h.symbol}@${h.chain}`} className={tradeable ? "link-row" : undefined} onClick={tradeable ? () => onSelect(h.symbol) : undefined}>
                       <td>{tradeable ? <button className="pf-asset" title={`Trade ${h.symbol}`}>{asset}</button> : <span className="pf-asset">{asset}</span>}</td>
                       <td>{quantity(h.qty)}</td>
                       <td>{money(h.price)}</td>

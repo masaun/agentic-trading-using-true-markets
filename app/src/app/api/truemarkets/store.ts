@@ -27,6 +27,18 @@ export interface OrderRecord {
   txs: TxLink[];
 }
 
+/** A lending / borrowing action on Aave V4 (Base), sent from the connected wallet. */
+export interface LoanRecord {
+  loanId: string;
+  at: string;
+  action: "deposit" | "borrow" | "repay" | "withdraw" | "transfer" | "send";
+  symbol: string;
+  amount: string;
+  /** Lending / borrowing platform, e.g. "AAVE v4". Records saved before this field existed are all Aave V4. */
+  platform?: string;
+  txs: TxLink[];
+}
+
 export interface StoredUser {
   username: string;
   userId: string;
@@ -118,6 +130,19 @@ export async function saveOrder(userId: string, rec: OrderRecord) {
     on conflict (user_id, order_id) do update set record = excluded.record`);
 }
 
+/** Lending / borrowing history, newest first. */
+export async function getLoans(userId: string): Promise<LoanRecord[]> {
+  const rows = await query((sql) => sql<{ record: LoanRecord }[]>`
+    select record from tm_app.loans where user_id = ${userId} order by seq desc limit ${MAX_ORDERS}`);
+  return rows.map((r) => r.record);
+}
+
+export async function saveLoan(userId: string, rec: LoanRecord) {
+  await query((sql) => sql`
+    insert into tm_app.loans (user_id, loan_id, record) values (${userId}, ${rec.loanId}, ${sql.json(rec as any)})
+    on conflict (user_id, loan_id) do nothing`);
+}
+
 // ---------------------------------------------------------------- signer keys of accounts being created
 
 /**
@@ -148,7 +173,7 @@ export async function clearPendingSigner(externalRefId: string) {
 
 // ---------------------------------------------------------------- items waiting for the user
 
-export type PendingKind = "quote" | "chain" | "withdrawal";
+export type PendingKind = "quote" | "chain" | "withdrawal" | "lending" | "approval" | "question";
 
 /** Holds `data` until it is taken. Replaces an item with the same kind and id, and drops expired ones of its kind. */
 export async function putPendingItem(kind: PendingKind, id: string, userId: string, data: object, expiresAt: number) {

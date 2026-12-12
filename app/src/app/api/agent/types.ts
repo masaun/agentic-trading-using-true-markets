@@ -1,4 +1,4 @@
-import type { TxLink } from "@/components/types";
+import type { EvmChain, TxLink } from "@/components/types";
 
 export type StepStatus = "running" | "done" | "error";
 
@@ -45,9 +45,40 @@ export interface ChainOption {
   chainId?: number;
 }
 
+/** One answer to a question from the Agent: the chip's text, and the message a click sends. */
+export interface AskOption {
+  label: string;
+  prompt: string;
+}
+
+/** A loan action waiting for the user's decision. The rows are what the quote card shows. */
+export interface LendQuote {
+  quoteId: string;
+  /** "transfer" moves funds from the True Markets wallet to the connected wallet, "send" the other way (ETH, USDC); the rest act on Aave. */
+  action: "transfer" | "send" | "deposit" | "withdraw" | "borrow" | "repay";
+  symbol: string;
+  amount: string;
+  rows: [string, string][];
+  expiresAt: string;
+}
+
+/** A transaction the connected wallet sends: the True Markets wallet cannot sign contract calls. */
+export interface LendTx {
+  to: `0x${string}`;
+  data: `0x${string}`;
+  value: string;
+  label: string;
+}
+
 export type AgentEvent =
   | StepEvent
+  | { type: "lend"; quote: LendQuote }
+  | { type: "txs"; quoteId: string; action: LendQuote["action"]; symbol: string; amount: string; chain: EvmChain; txs: LendTx[]; next?: string }
+  /** The Agent asked a yes/no question and waits for the user's answer. */
+  | { type: "approval" }
   | { type: "chains"; options: ChainOption[] }
+  /** The Agent asked an open question and offers these answers. The user can also type one. */
+  | { type: "options"; options: AskOption[] }
   | { type: "quote"; quote: TradeQuote }
   | { type: "result"; result: TradeResult }
   | { type: "reply"; text: string }

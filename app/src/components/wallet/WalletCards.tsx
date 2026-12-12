@@ -9,11 +9,11 @@ import { api, useWallet, type FundsTab } from "./WalletContext";
 const NAMES: Record<string, string> = { evm: "EVM", solana: "Solana" };
 
 /** Six decimals, or six significant digits below 1, so that a tiny holding never reads as zero. */
-const amount = (value: string) => {
+export const amount = (value: string) => {
   const n = Number(value);
   return n.toLocaleString("en-US", n >= 1 ? { maximumFractionDigits: 6 } : { maximumSignificantDigits: 6 });
 };
-const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+export const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
 /** USD value of the priced balances; "—" while unknown, or when none of the balances has a price. */
 export const equityOf = (rows: TokenBalance[] | undefined) => {
@@ -92,7 +92,7 @@ export default function WalletCards({ wallets, onFunds }: { wallets: Account["wa
   return (
     <div className="wallet-cards">
       {/* The same sum as the top bar: exchange and unrecognised venues are not True Markets wallets. */}
-      <Card title="Total balance of your True Markets wallet" rows={balances?.filter((b) => b.wallet !== "other")} loading={loading}>
+      <Card title="True Markets gateway wallet" rows={balances?.filter((b) => b.wallet !== "other")} loading={loading}>
         {sorted.map((w) => {
           const name = NAMES[w.chain_family] ?? w.chain_family;
           return (

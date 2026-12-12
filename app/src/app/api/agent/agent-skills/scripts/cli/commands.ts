@@ -16,6 +16,7 @@ import { applyOrder, isSettled, syncOrders } from "@/app/api/truemarkets/orders"
 import { getUserByWallet, saveOrder, withLock, type OrderRecord, type StoredUser } from "@/app/api/truemarkets/store";
 import type { AgentEvent, TradeQuote, TradeResult } from "../../../types";
 import { saveDraft, savePending, takePending } from "../../../pending";
+import { lend } from "@/app/api/lending/service";
 import { numFlag, parseArgv, type Parsed } from "./parse";
 
 /** Everything a command may touch. Built per request; commands never see signer keys except through `tm`. */
@@ -30,6 +31,8 @@ export interface Ctx {
   viaAgent?: boolean;
   /** The user's answer when the Agent asked which chain to use. */
   chosenChain?: string;
+  /** Set when this run is the user's "yes" to a question the Agent asked. The model cannot set it. */
+  approved?: { health?: number; fee?: boolean };
 }
 
 export interface CmdResult {
@@ -215,7 +218,17 @@ async function trade(p: Parsed, ctx: Ctx): Promise<CmdResult> {
       }
       const text = `${symbol} is not listed under that symbol. It is listed as: ${variants.join(", ")}. Send the order again with the one you want. Nothing has been ordered.`;
       step("asset", `Looking up ${symbol} in the True Markets catalog`, "done", `Listed as: ${variants.join(", ")}`);
-      return ctx.viaAgent ? { ok: true, data: { awaitingUser: true, symbol, variants }, text } : fail(text);
+      if (!ctx.viaAgent) return fail(text);
+      // One click sends the same order with the listed symbol, on its chain.
+      const size = unit === "usd" ? `$${amount} of` : `${amount} shares of`;
+      emit({
+        type: "options",
+        options: onChainAssets.filter((a) => underlying(a.symbol.toUpperCase(), a.issuer) === symbol).slice(0, 8).map((a) => {
+          const prompt = `${side === "buy" ? "Buy" : "Sell"} ${size} ${a.symbol} on ${chainLabel(a.chain)}`;
+          return { label: prompt, prompt };
+        }),
+      });
+      return { ok: true, data: { awaitingUser: true, symbol, variants }, text };
     }
     const under = underlying(symbol, catalog[0].issuer);
     // A listing without an asset class is crypto (the Gateway's rule).
@@ -516,6 +529,13 @@ export const COMMANDS: Command[] = [
     summary: "Sign (or --cancel) a pending quote, then settle it. Wallet owner only; the LLM agent cannot run this.",
     usage: "confirm <quote-id> [--cancel]", examples: ["confirm 0b1c…-…", "confirm 0b1c…-… --cancel"],
     run: confirm,
+  },
+  {
+    name: "lend", mutating: true,
+    summary: "Lend and borrow against bStocks (Coinbase tokenized stocks) on Aave V4, Base mainnet only, in three separate steps: (1) transfer: True Markets wallet -> connected wallet (bStocks, USDC, ETH; `send` is the reverse for ETH and USDC), (2) deposit: connected wallet -> Aave as collateral, (3) borrow USDC. withdraw takes collateral back from Aave; repay pays debt. markets / positions are read-only. The others QUOTE an action that the wallet owner signs (chat Sign button). A risky or uncertain request asks the user to approve first.",
+    usage: "lend <markets | positions | transfer SYMBOL AMOUNT|all | send SYMBOL AMOUNT|all | deposit SYMBOL AMOUNT|all | withdraw SYMBOL AMOUNT|all | borrow USDC AMOUNT | repay USDC AMOUNT|all>",
+    examples: ["lend markets", "lend positions", "lend transfer NVDAC 0.5", "lend transfer ETH all", "lend send ETH 0.01", "lend deposit NVDAC 0.5", "lend deposit NVDAC all", "lend borrow USDC 50", "lend repay USDC all", "lend withdraw NVDAC 0.5"],
+    run: lend,
   },
   { name: "account", summary: "Show the connected account and its Solana/EVM wallet addresses.", usage: "account", examples: ["account"], run: account },
   { name: "balances", summary: "Show wallet balances available for trading.", usage: "balances", examples: ["balances"], run: balances },

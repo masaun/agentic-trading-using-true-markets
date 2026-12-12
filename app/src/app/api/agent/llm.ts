@@ -37,21 +37,29 @@ export async function nearChat(messages: ChatMsg[]): Promise<string> {
   return content;
 }
 
-export type AgentTurn = { command: string } | { reply: string };
+export type AgentTurn = { command: string } | { reply: string } | { ask: string; options: string[] };
 
-/** Validate untrusted model output: a command line (length-capped) or a reply. Non-JSON text is treated as the reply. */
+/** Validate untrusted model output: a command line (length-capped), a question (with optional answers) or a reply. Non-JSON text is treated as the reply. */
 export function parseTurn(content: string): AgentTurn {
   const m = content.match(/\{[\s\S]*\}/);
   if (m) {
     try {
       const j = JSON.parse(m[0]);
       if (typeof j.command === "string" && j.command.trim() && j.command.length <= 200) return { command: j.command.trim() };
+      if (typeof j.ask === "string" && j.ask.trim()) return { ask: j.ask.trim().slice(0, 1500), options: parseOptions(j.options) };
       if (typeof j.reply === "string") return { reply: j.reply.slice(0, 1500) };
     } catch {
       /* fall through */
     }
   }
   return { reply: content.trim().slice(0, 1500) || "I couldn't process that request." };
+}
+
+/** Up to 6 short, distinct answers to a question. Each is shown in full on its button, so the user sees what a click sends. */
+function parseOptions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const options = raw.filter((o): o is string => typeof o === "string").map((o) => o.trim()).filter((o) => o && o.length <= 200);
+  return [...new Set(options)].slice(0, 6);
 }
 
 /** Load the skill the agent follows: SKILL.md body (frontmatter stripped) + live command help from the CLI registry. */

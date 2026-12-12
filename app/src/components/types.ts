@@ -52,6 +52,7 @@ export interface DepositAsset {
   evm: EvmChain;
   /** ERC-20 contract; null for the chain's native coin. */
   token: `0x${string}` | null;
+  stable?: boolean;
 }
 
 export interface WithdrawAsset {

@@ -34,6 +34,11 @@ For what the app does, its [architecture diagram](../README.md#architecture), su
   - [Rules of enforcement](#rules-of-enforcement)
   - [How the 24-hour limits are counted](#how-the-24-hour-limits-are-counted)
   - [Policies saved before this version](#policies-saved-before-this-version)
+- [Lending and borrowing](#lending-and-borrowing)
+  - [Files](#files)
+  - [Checks, in order](#checks-in-order)
+  - [Sign step](#sign-step)
+  - [Aave data](#aave-data)
 - [Wallet sign-in, deposits and withdrawals](#wallet-sign-in-deposits-and-withdrawals)
   - [Sign-in](#sign-in)
   - [Which origin the message names](#which-origin-the-message-names)
@@ -52,6 +57,7 @@ For what the app does, its [architecture diagram](../README.md#architecture), su
   - [Portfolio page](#portfolio-page)
   - [History page](#history-page)
 - [Agent skill & CLI](#agent-skill--cli)
+  - [Unclear requests](#unclear-requests)
 - [Code map (`app/src`)](#code-map-appsrc)
 - [Security notes](#security-notes)
 - [Test status](#test-status)
@@ -90,7 +96,7 @@ npm run dev                  # http://localhost:3000
 | `STORE_ENCRYPTION_KEY` | **Required** | The same value used with this database anywhere else |
 | `SESSION_SECRET` | **Required** | A random secret. The same on all instances; changing it signs everyone out |
 | `APP_ORIGIN` | Usually empty. Required for any address [sign-in does not trust on its own](#which-origin-the-message-names), such as a second custom domain, or if system environment variables are not exposed | `https://your-domain` (one origin) |
-| `TM_*`, `NEAR_AI_*`, `MAX_ORDER_USD`, `WALLET_REGISTRY_*`, `BASE_RPC_URL` | As locally | See [.env.example](.env.example) |
+| `TM_*`, `NEAR_AI_*`, `MAX_ORDER_USD`, `LENDING_MIN_HEALTH_FACTOR`, `WALLET_REGISTRY_*`, `BASE_RPC_URL` | As locally | See [.env.example](.env.example) |
 
 Leave **Automatically expose System Environment Variables** on: it provides the `VERCEL_*` addresses. If `APP_ORIGIN` is set for Preview deployments too, their sign-in message names that origin instead of the preview address, so limit it to Production. Preview deployments given the production database act on real accounts.
 
@@ -115,6 +121,7 @@ flowchart LR
   D -- "TLS, transaction pooler :6543" --> P
   subgraph P["Supabase PostgreSQL, schema tm_app"]
     U[("users")] --- O[("orders")]
+    LN[("loans")]
     PS[("pending_signers")]
     PI[("pending_items")]
     L[("locks")]
@@ -127,6 +134,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `users` | Browser wallet | Gateway user id, wallets, signer key, policy copy | Signer key | Never by the app |
 | `orders` | Order | The order record | No | Never by the app (latest 100 are loaded) |
+| `loans` | Lending / borrowing action | The action, asset, amount and transaction hashes | No | Never by the app (latest 100 are loaded) |
 | `pending_signers` | Account being created | Reserved signer key | Yes | When the account is saved |
 | `pending_items` | Quote, chain question, withdrawal review | What to execute after the user's click | Yes | When taken, or after expiry when another of its kind is saved |
 | `locks` | Running critical section | Owner and expiry | No | On release |
@@ -479,6 +487,90 @@ The Gateway's order list is read only when a 24-hour limit is set, and to show u
 | **Other** | Asset class `crypto` |
 | Chains such as `exchange` or `arbitrum` | Never match. If no listed chain remains, nothing can be traded until the policy is saved again |
 
+## Lending and borrowing
+
+bStocks (Coinbase tokenized stocks) as collateral and USDC as the loan, on Aave V4 on Base mainnet. User-facing description: [root README](../README.md#lending-and-borrowing). Plan and research: [docs/bstocks-loan-plan.md](../docs/bstocks-loan-plan.md).
+
+### Files
+
+| Path | Role |
+| --- | --- |
+| [api/lending/aave.ts](src/app/api/lending/aave.ts) | The Aave client (`@aave/client`): markets, the user's position, the health factor after an action, and the transactions of each action. Nothing here signs or sends |
+| [api/lending/service.ts](src/app/api/lending/service.ts) | `lend` (the `tmcli lend` command: checks, balances, approval questions, quote), `settleLend` (the Sign step) and `overview` (the Lending page) |
+| [api/agent/pending.ts](src/app/api/agent/pending.ts) | Holds the question the Agent is waiting on (`approval`, `question`) |
+| [api/lending/route.ts](src/app/api/lending/route.ts) | `GET /api/lending`: position, balances in both wallets, markets |
+| [api/lending/history/route.ts](src/app/api/lending/history/route.ts) | `GET /api/lending/history` and `POST` (the chat records an action): the Lending / Borrowing History tab |
+| [api/lending/confirm/route.ts](src/app/api/lending/confirm/route.ts) | `POST /api/lending/confirm`: the Sign / Cancel buttons only. Streams steps, then (Aave actions) the transactions for the wallet |
+| [components/Lending.tsx](src/components/Lending.tsx) | The Lending page. Its chat is the same [`Chat`](src/components/Chat.tsx), which shows a loan quote and asks the connected wallet to send each transaction |
+| [agent-skills/references/lending.md](src/app/api/agent/agent-skills/references/lending.md) | The skill document the model reads for lending |
+
+### The three flows
+
+| Flow | Command | Quote holds | After **Sign** |
+| --- | --- | --- | --- |
+| 1. Move | `lend transfer SYMBOL AMOUNT\|all` (bStocks, USDC, **ETH**) | The prepared Gateway transfer | The server signs and executes it, then waits up to 60 seconds for the balance (`settleTransfer`) |
+| 2. Lend | `lend deposit SYMBOL AMOUNT\|all` | Symbol and amount, or `all` for the connected wallet's whole balance | The connected wallet sends approve, then supply. Nothing is moved from the True Markets wallet |
+| 3. Borrow | `lend borrow USDC AMOUNT` | Amount, and the health factor the user approved, if any | The connected wallet sends the borrow |
+
+User-facing description and diagrams: [root README](../README.md#the-three-flows).
+
+### Checks, in order
+
+| # | Check | Outcome |
+| --- | --- | --- |
+| 1 | Chain named in the prompt, and whether the symbol is a bStock Aave lists | Base only. Another chain or a non-bStock: refused, with the bStocks held on Base |
+| 2 | Wallet link on Base, trading pause, allowed chains (Base must be allowed), allowed and blocked tickers | Refused, as for orders |
+| 3 | Reserve paused or frozen | Refused until it reopens |
+| 4 | Asset: only USDC is borrowed or repaid, only a bStock is lent or withdrawn. A transfer moves either | Refused |
+| 5 | Transfer: the True Markets wallet holds the amount, as the same token contract Aave uses | **Asks** to move what it holds, or refuses |
+| 6 | Transfer: fee over 5% of the amount (`FEE_ASK_SHARE`) | **Asks** |
+| 7 | Deposit: the amount is in the connected wallet | **Asks** to lend what is there, or to move the rest first |
+| 8 | Borrow: collateral and borrowing power | Asks what to lend first; nothing is quoted |
+| 9 | Borrow: `MAX_ORDER_USD` and the per-order limit | Refused |
+| 10 | Borrow: Aave's `preview` health factor | Under 1.05 (`HARD_MIN_HEALTH_FACTOR`) or unsafe: refused. Under the floor: **asks**. No answer: **asks** to check again |
+| 11 | Withdraw: health factor against the floor | Refused under the floor |
+| 12 | Repay: the USDC is in the connected wallet, or the shortfall is in the True Markets wallet | Refused, naming both balances |
+| 13 | One quote per request (`tradesLeft`) | Refused |
+
+### Approval questions
+
+| Item | Detail |
+| --- | --- |
+| Hold | `askApproval` stores the command that "yes" would run as an `approval` item in `tm_app.pending_items`: encrypted, one per user, 5 minutes |
+| Event | An `approval` event makes the chat show **Yes** / **No** |
+| Answer | [index.ts](src/app/api/agent/index.ts) matches yes or no **before** the LLM is called. Any other message drops the question |
+| Run | The stored command runs again with `ctx.approved`, so every check is repeated. A command line cannot set `ctx.approved` |
+| Risky borrow | The approval carries the health factor shown. If it has since fallen by more than 0.02, the Agent asks again |
+| Open questions | Not yes/no: see [Unclear requests](#unclear-requests) |
+| Outside the chat | The terminal CLI and `POST /api/agent/agent-skills` get the question as text and store nothing |
+
+### Sign step
+
+| Step | Detail |
+| --- | --- |
+| Hold | A quote is a `lending` item in `tm_app.pending_items`: encrypted, single use, bound to the user, 2 minutes. No new table |
+| Re-check | Link, policy, paused reserve and (borrow, withdraw) the health factor, read again |
+| Transfer | Flow 1, and a repayment short of USDC: the reviewed transfer from [funds.ts](src/app/api/truemarkets/funds.ts) is signed with the user's signer key and executed. The destination is always the connected wallet |
+| Build | `aave.ts` returns the transactions. Each must be on chain 8453, send no ETH, and call the Aave spoke, its signature gateway or a bStock or USDC contract. Anything else aborts |
+| Send | The `txs` event reaches the browser, and the connected wallet sends each one in order (`eth_sendTransaction`), waiting for each receipt |
+
+The True Markets Gateway signs orders and transfers only. It has no endpoint for an arbitrary contract call, so the True Markets wallet cannot supply an Aave position itself.
+
+### Aave data
+
+| Item | Source |
+| --- | --- |
+| Markets, collateral factors, APYs, status | `reserves` for chain 8453 (the "Coinbase Stocks" spoke) |
+| Position | `userPositions`, `userSupplies`, `userBorrows` |
+| Health factor after an action | `preview` (an error variant is a refusal) |
+| Balances in the True Markets wallet | Gateway `GET /v1/gateway/balances`, and `GET /v1/gateway/assets` to confirm the token address equals Aave's |
+| Balances in the connected wallet | `balanceOf` on Base through `BASE_RPC_URL` |
+| Rough dollar value of a token (only in the "lend first" message) | Market Data API candles |
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `LENDING_MIN_HEALTH_FACTOR` | `1.5` | Safety floor: a borrow below it needs approval, a withdrawal below it is refused. A value of 1 or less is ignored |
+
 ## Wallet sign-in, deposits and withdrawals
 
 ### Sign-in
@@ -631,7 +723,7 @@ Each connected wallet address gets its own True Markets account, with one Solana
 
 ### Deposit and withdraw
 
-- **Deposit** is an on-chain transfer the browser wallet sends to the True Markets EVM wallet. The app offers the catalog's stablecoins and native coins on Base, Arbitrum and Robinhood (and Ethereum, Optimism or Polygon if the catalog lists them), switches or adds the chain, checks the balance and waits for the receipt. The wallet pays the network fee. True Markets can take a few minutes to show the balance.
+- **Deposit** is an on-chain transfer the browser wallet sends to the True Markets EVM wallet. **Review deposit** shows a quote with **Sign** and **Cancel**; the wallet opens only after **Sign**. The modal is titled **Deposit funds into True Markets wallet**. The **Asset and network** field offers the catalog's stablecoins on Base, Arbitrum and Robinhood (and Ethereum, Optimism or Polygon if the catalog lists them); native coins such as ETH on Base are not offered, switches or adds the chain, checks the balance and waits for the receipt. The wallet pays the network fee. True Markets can take a few minutes to show the balance.
 - **Withdraw** creates a Gateway transfer, shows it for review, then signs and executes it on **Confirm withdrawal**. The destination is always the signed-in wallet; the server rejects a transfer that does not match the request before signing. The agent has no command for deposits or withdrawals.
 
 ### Limits
@@ -649,8 +741,10 @@ Each connected wallet address gets its own True Markets account, with one Solana
 
 | Element | Behaviour | Code |
 | --- | --- | --- |
-| Total balance | The USD value of the True Markets wallets, refreshed every minute and after a deposit or withdrawal. Exchange venues and tokens without a price are excluded; hidden on narrow screens, as is the top bar's **Deposit funds** | [TotalBalance.tsx](src/components/wallet/TotalBalance.tsx) |
-| Account menu | Click the connected wallet (top right): one card with the total balance and, inside it, each wallet's USD value and tokens, with deposit, withdraw and copy actions, the wallet link status, navigation and sign-out | [AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx) |
+| Total balance | The USD value of the True Markets gateway wallet **plus** the connected wallet, refreshed every minute and after a deposit or withdrawal. Exchange venues and tokens without a price are excluded; hidden on narrow screens, as is the top bar's **Deposit funds** | [TotalBalance.tsx](src/components/wallet/TotalBalance.tsx), [useAccountBalances.ts](src/components/wallet/useAccountBalances.ts) |
+| Account menu | Click the connected wallet (top right): **Total balance**, **Connected wallet** and **True Markets gateway wallet** in USD; the connected wallet by chain with each token; then the gateway wallet's tokens with deposit, withdraw and copy actions, the wallet link status, navigation and sign-out | [AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [BalanceSummary.tsx](src/components/wallet/BalanceSummary.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx) |
+
+The connected wallet's balances come from `GET /api/balances/connected`, which reads Base, Ethereum, Arbitrum, Optimism, Polygon and Robinhood chain on-chain with each chain's public RPC: the native coin and every token of the True Markets asset catalog on that chain (one batched call per chain). A chain whose RPC fails is left out. Prices: stablecoins $1, then the Gateway's, then public market quotes; a token without a price shows its amount only and is left out of totals. See `connectedWalletBalances` in [balances.ts](src/app/api/truemarkets/balances.ts).
 
 ### Price chart
 
@@ -722,21 +816,28 @@ For production, consider serving logos through your own server and using license
 
 ### Portfolio page
 
-**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and two tabs: **Balances** (quantity, price, daily change, value, allocation, unrealized profit and loss; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown) and **Order History**. Selecting a stock or ETF row opens it on **Trade**.
+**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and three tabs: **Balances** (both wallets; quantity, price, daily change, value, allocation, unrealized profit and loss; each row names its wallet; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown), **Trading Order History** and **Lending / Borrowing History** ([History page](#history-page)). Selecting a stock or ETF row opens it on **Trade**.
 
-[Portfolio.tsx](src/components/Portfolio.tsx) calls [`/api/portfolio`](src/app/api/portfolio/route.ts), built by [portfolio.ts](src/app/api/truemarkets/portfolio.ts). Balances, valuations and profit and loss come from the Gateway (`GET /v1/gateway/portfolio`), without test network balances. The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a stand-in Gateway.
+[Portfolio.tsx](src/components/Portfolio.tsx) calls [`/api/portfolio`](src/app/api/portfolio/route.ts), built by [portfolio.ts](src/app/api/truemarkets/portfolio.ts). Balances, valuations and profit and loss of the True Markets gateway wallet come from the Gateway (`GET /v1/gateway/portfolio`), without test network balances. The connected wallet's tokens ([above](#header-and-account-menu)) are added to the holdings, the totals, the Cash / Stocks / ETFs overview and the chart. The 24-hour change and profit and loss cover the gateway wallet only. The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a stand-in Gateway.
 
 ### History page
 
-**History** in the left menu (also the Portfolio page's **Order History** tab) lists the orders placed from this app: time, side, asset, amount, network, status and **transaction hash**, linked to its mainnet block explorer.
+**History** in the left menu has two tabs, which are also the last two tabs of the Portfolio page:
 
-[Panels.tsx](src/components/Panels.tsx) calls [`/api/orders`](src/app/api/orders/route.ts) when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. The latest 100 orders are listed. Deposits and withdrawals are not. Where hashes come from: [Transaction hashes and order status](#transaction-hashes-and-order-status).
+| Tab | Wallet | Venue | Lists | Source |
+| --- | --- | --- | --- | --- |
+| **Trading Order History** | True Markets gateway wallet | True Markets | Orders placed from this app: time, side, asset, amount, network, status and **transaction hash** | [`/api/orders`](src/app/api/orders/route.ts) |
+| **Lending / Borrowing History** | Connected wallet | Aave V4 (Coinbase bStock market) on Base | Lend, withdraw, borrow, repay, and the move of a bStock out of the True Markets wallet: time, action, asset, amount, network and **transaction hash** | [`/api/lending/history`](src/app/api/lending/history/route.ts), table `loans` |
+
+Hashes are linked to the mainnet block explorer. The chat records a lending action after the connected wallet has sent its transactions (`POST /api/lending/history`: the hashes are the wallet's own report and the explorer link is built by the server). The server records the move out of the True Markets wallet itself (`settleTransfer`).
+
+[Panels.tsx](src/components/Panels.tsx) (`TradingHistory`, `LendingHistory`) loads each tab when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. The latest 100 orders are listed. Deposits and withdrawals are not. Where hashes come from: [Transaction hashes and order status](#transaction-hashes-and-order-status).
 
 ## Agent skill & CLI
 
 Each stage of an order (read → check → quote → sign → settle) is streamed under the user's message. Before any funds move, a quote card shows the action, asset, amount, chain/venue and expiry, with **Sign** and **Cancel**; the result is a table with the order id, asset, amount, status and transaction hash. Quotes are held in the database, encrypted, single use, bound to the user, and expire after 2 minutes. The LLM cannot sign: `confirm` is refused for the agent.
 
-The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
+The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and the live command list generated from [scripts/cli](src/app/api/agent/agent-skills/scripts/cli/), then replies with JSON: `{"command":"price AAPL"}` to act, `{"ask":"…","options":["…"]}` to ask the user and wait, or `{"reply":"…"}` to finish. Commands run in-process; guardrails live inside the commands, so the LLM, the terminal and HTTP callers are all bound by them.
 
 | Limit per chat request | Value | Code |
 | --- | --- | --- |
@@ -748,15 +849,42 @@ The internal agent reads [SKILL.md](src/app/api/agent/agent-skills/SKILL.md) and
 
 Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/cli/README.md). Skill files: [skill README](src/app/api/agent/agent-skills/README.md). Without `NEAR_AI_API_KEY` a local parser maps prompts to the same commands. Chain questions work the same way in both modes.
 
+### Unclear requests
+
+The Agent asks instead of guessing. An `options` event makes the chat show one button per answer; a click sends that answer as the user's next message, so it passes every usual check.
+
+| Who asks | When | Options | Code |
+| --- | --- | --- | --- |
+| Server, before the LLM | Funds moving between the True Markets wallet, the connected wallet and Aave V4 with an end, the asset or the amount unclear | One button per balance that fits, up to 8. A clear order is not asked: it runs as the exact `lend` command | [clarify.ts](src/app/api/agent/clarify.ts) (`readRoute`, `planRoute`) |
+| `trade` | No chain named | The chains that list the ticker (a `chains` event) | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| `trade` | The ticker is listed only under issuers' symbols | The same order with each listing, up to 8 | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
+| LLM | Anything else it cannot understand | Written by the model: up to 6, each up to 200 characters, shown in full on the button | [SKILL.md](src/app/api/agent/agent-skills/SKILL.md), [llm.ts](src/app/api/agent/llm.ts) (`parseOptions`) |
+| Local parser (no `NEAR_AI_API_KEY`) | It understands nothing in the prompt | A fixed list: balances, orders, loan position, policy, withdraw | [index.ts](src/app/api/agent/index.ts) (`STARTERS`) |
+
+| Detail | Behaviour |
+| --- | --- |
+| Memory | An open question from the server or the LLM is held as a `question` item (encrypted, one per user, 5 minutes), so a typed answer such as "from Aave" is read with the original request. The local parser reads only full orders |
+| While a question is open | A clear order still runs at once. An unclear one is left to the LLM, so the model that asked reads the answer. A chain name also goes to the model unless an order is waiting for a chain |
+| Routes | `readRoute` reads the verb and both ends (`from` / `to`: True Markets wallet, connected wallet, Aave V4). The verb settles an end only where one choice is left (see the [root README](../README.md#where-funds-come-from-and-where-they-go)). `planRoute` then returns `run` (the exact `lend transfer\|deposit\|withdraw`, the LLM is not called), `ask` or `explain` |
+| Contradictions | `clashing()` catches a verb that does not fit an end ("withdraw … to Aave", "deposit … from my True Markets wallet", "lend … from Aave", the same place twice) and asks with the moves that exist. Nothing is implied for them |
+| ETH | `ETH_MARKET` in [service.ts](src/app/api/lending/service.ts) is ETH shaped like a market, so `lend transfer ETH` reuses the Gateway transfer (the policy treats it as crypto). It is never lent: `lend deposit\|withdraw\|borrow\|repay` refuse it, and `planRoute` explains. Only ETH settles the other end by itself, because it is held in the two wallets only |
+| `lend send` | Connected wallet → True Markets wallet, ETH and USDC only (the Gateway deposits stablecoins and native coins). `quoteSend` reads the connected wallet's balance on Base. After Sign, `settleSend` returns one transaction for the connected wallet: a plain ETH transfer, or an ERC-20 `transfer`, to the EVM address in the database, never one from the request. `all` ETH keeps `ETH_RESERVE` (0.0003 ETH) for the network fee |
+| Other tokens, other chains | Explained, with a pointer to the wallet menu. `lend` refuses them too, naming it |
+| Left to the LLM | A sentence with words the route reader does not know, such as another destination or "How do I withdraw?" |
+| Nothing to offer | The Agent says it found nothing it can move, and points to the wallet menu for other assets |
+| Balances unreadable | If the Aave markets cannot be loaded, the request goes on to the LLM. If only the Aave position fails, the question says so |
+| Funds | Asking is read-only. A clicked option still ends in a quote that needs **Sign** |
+
 ## Code map (`app/src`)
 
 | Path | Role |
 | --- | --- |
 | `app/session.ts`, `app/api/auth/` | Signed session and sign-in cookies; `challenges.ts` (trusted origin, EIP-4361 message), `nonce`, `verify` |
-| `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, AssetPicker, AssetInfo, AssetLogo, AssetLabels, NewsPanel, TickerTape, Chat, ResultTable, Transaction (status and hash links), Discover, Portfolio, Panels (History), Policy, ConnectButton, `use*` data hooks, `wallet/` (EIP-6963 discovery, sign-in, total balance, account menu, deposit and withdraw dialogs, Base wallet link) |
-| `app/api/*/route.ts` | HTTP routes: `account`, `registry`, `auth/*`, `balances`, `funds/*`, `agent` (NDJSON stream), `agent/confirm`, `agent/agent-skills`, `policy`, `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `trending`, `markets`, `news`, `profile` |
-| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `pending.ts` (held quotes and chain questions), `types.ts` |
+| `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, AssetPicker, AssetInfo, AssetLogo, AssetLabels, NewsPanel, TickerTape, Chat, ResultTable, Transaction (status and hash links), Discover, Lending, Portfolio, Panels (History), Policy, ConnectButton, `use*` data hooks, `wallet/` (EIP-6963 discovery, sign-in, total balance, account menu, deposit and withdraw dialogs, Base wallet link) |
+| `app/api/*/route.ts` | HTTP routes: `account`, `registry`, `auth/*`, `balances`, `funds/*`, `agent` (NDJSON stream), `agent/confirm`, `agent/agent-skills`, `lending`, `lending/confirm`, `policy`, `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `trending`, `markets`, `news`, `profile` |
+| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `clarify.ts` (where funds come from and go to: questions and exact commands), `pending.ts` (held quotes, chain questions, approval questions), `types.ts` |
 | `app/api/agent/agent-skills/` | [Agent Skill](https://agentskills.io): `SKILL.md`, `references/`, `route.ts` (`/api/agent/agent-skills`), `scripts/cli/` (`commands.ts`, `parse.ts`, `tmcli.mjs`) |
+| `app/api/lending/` | Lending on Aave V4: `aave.ts` (client), `service.ts` (`tmcli lend`, Sign step, page data), `route.ts` (`/api/lending`), `confirm/route.ts` |
 | `app/api/policy/` | `policy.ts` (rules and validation), `source.ts` (policy in force, page view), `onchain.ts` (registry reads and `setPolicy` calls), `usage.ts` (24-hour usage), `route.ts` (`/api/policy`) |
 | `app/api/registry/` | `registry.ts` (Base client, registry reads, link approvals, the link check for orders), `route.ts` (`/api/registry`) |
 | `app/api/truemarkets/` (library, no route) | `config.ts` (production URL, required credentials), `client.ts`, `signing.ts` (API key loading, ES256 token, P-256 payload stamps), `orders.ts` (order status and history refresh), `funds.ts` (deposits, withdrawals), `balances.ts` (valued token balances), `chains.ts` (wallet chain settings; chain names and IDs in prompts), `explorer.ts` (mainnet explorer links), `catalog.ts` (Stock/ETF names and logos), `market.ts` (prices), `markets.ts` (Discover and trending), `portfolio.ts` (Portfolio page data), `store.ts` (accounts, orders, pending items, locks), `db.ts` (database connection), `secrets.ts` (encryption) |
@@ -775,6 +903,7 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 - The registry attestor key (`WALLET_REGISTRY_ATTESTOR_PRIVATE_KEY`) must be a dedicated key with no funds. It only signs link approvals, but whoever holds it can approve false links ([details](../contracts/README.md#security-and-privacy)). The server sends no transactions.
 - Signer private keys are stored server-side only, encrypted in the database with `STORE_ENCRYPTION_KEY`. **Use a KMS/HSM in production.** They can sign withdrawals: keep the key and the database password secret, and back up the key and the database. See [what the protections cover](#what-the-protections-cover).
 - `SESSION_SECRET` signs the sign-in and session cookies. Anyone who has it can forge a session for any wallet, so keep it secret and replace it if it leaks.
+- Loans follow the same rule: the Agent only quotes (`lend`), the **Sign** button alone reaches `/api/lending/confirm`, and the connected wallet confirms each Aave transaction. The server accepts Aave transactions only for chain 8453, with no ETH, to the Aave spoke, its gateway and the bStock or USDC contracts, and refuses a withdrawal under the health-factor floor. A borrow under the floor needs the user's own "yes" in the chat, which the server matches without the LLM; under 1.05 it is refused.
 - Orders need an explicit **Sign** click on the quote (human-in-the-loop). Pending quotes are single use and expire after 2 minutes ([Agent skill & CLI](#agent-skill--cli)).
 
 ## Test status
@@ -784,11 +913,15 @@ Terminal use and commands: [CLI README](src/app/api/agent/agent-skills/scripts/c
 | 2026-11-26 | A local stand-in Gateway serving the real public asset catalog | Sign-in, account creation, refusal of test networks, a completed, a failed and a slow order, the History refresh, the portfolio, a withdrawal |
 | 2026-11-27 | The live API | `POST /v1/gateway/quotes` answers `401` without `TM-On-Behalf-Of` and `200` with it |
 | 2026-11-27 | A stand-in Gateway enforcing the published request rules; the contract on a local chain with Base's chain ID | Sizing and venue, each policy rule, 24-hour usage and paging, saving and reading on Base through a test wallet in a browser, refusal when Base is unreadable |
+| 2026-12-08 | The live Aave V4 API (read-only, a wallet with no position) | Base is listed; reserves, collateral factors and the plan for a deposit (approve, then supply) and an insufficient balance; the `preview` health-factor shape; chain detection in lending prompts. The production build compiled, and the two lending routes answer `401` without a session. The Lending page and the chat flow were not exercised in a browser |
+| 2026-12-10 | A script with stand-in wallet, Gateway, Aave and database modules, running the real agent (local parser) and lending code | The three flows; each approval question for a short balance, a high fee, an ambiguous withdraw and a risky or unchecked borrow; yes, no and a stale yes; refusal under 1.05 and when Aave says unsafe. Type check passed. Not run in a browser, with NEAR AI or with live funds |
+| 2026-12-12 | A script with stand-in Aave and balance modules, running the real route reader and planner | "Withdraw all ETH balance to connected wallet on Base" and the "True Market wallet" spelling run `lend transfer ETH all`; "Deposit … ETH to my True Markets wallet" runs `lend send ETH …`; "Lend ETH" and "Withdraw ETH from Aave" are explained; a range of withdraw, deposit, move and lend phrasings; each offered option reads back as a command that runs. Type check passed. `quoteSend` / `settleSend` and the new Chat wiring were **not** run: not in a browser, with a funded wallet, or with live True Markets credentials |
 | 2026-11-28 | An in-memory PostgreSQL (PGlite) and a stand-in Gateway | Setup, migration, encryption, single use, locks, account creation, signing, withdrawal |
 
 | Not yet verified | Detail |
 | --- | --- |
 | Live orders and transfers | None has been run with live True Markets credentials in these checks |
+| Live loans | No transfer-to-lend, deposit, borrow, repay or withdraw has been sent with a funded wallet. Repay and withdraw plans, the shape of a real position, and "repay all" were not exercised against a live position |
 | Hosting | No run against a Supabase project, with several server processes, or on a live Vercel deployment. The production build was checked locally |
 | Contract | See [what has been tested](../contracts/README.md#what-has-been-tested) |
 
