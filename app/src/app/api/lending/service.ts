@@ -511,7 +511,7 @@ async function shortForDeposit(ctx: Ctx, h: Holding, have: number, amount: strin
   // Within 5%, the gap is most likely the transfer fee: lend what arrived.
   if (have > 0 && have >= Number(amount) * (1 - FEE_ASK_SHARE)) {
     const most = plain(have, h.market.decimals);
-    return askApproval(ctx, `${holds} Lend ${most} ${symbol} instead?`, ["lend", "deposit", symbol, most]);
+    return askApproval(ctx, `${holds} A loan can only use what the wallet holds. Lend ${most} ${symbol} instead? Or reply “no” and send the order again with an amount of ${symbol} up to ${most}.`, ["lend", "deposit", symbol, most]);
   }
   if (h.tm > 0) {
     const move = plain(Math.min(h.tm, Number(amount) - have), h.market.decimals, h.tm > Number(amount) - have);
@@ -519,7 +519,7 @@ async function shortForDeposit(ctx: Ctx, h: Holding, have: number, amount: strin
   }
   if (have > 0) {
     const most = plain(have, h.market.decimals);
-    return askApproval(ctx, `${holds} Lend ${most} ${symbol} instead?`, ["lend", "deposit", symbol, most]);
+    return askApproval(ctx, `${holds} A loan can only use what the wallet holds. Lend ${most} ${symbol} instead? Or reply “no” and send the order again with an amount of ${symbol} up to ${most}.`, ["lend", "deposit", symbol, most]);
   }
   refuse(`You hold no ${symbol} in either wallet on Base.`);
   return fail("");
