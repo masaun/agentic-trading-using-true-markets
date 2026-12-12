@@ -56,3 +56,6 @@
 .balance-summary { display: flex; flex-direction: column; gap: 6px; padding: 12px; margin-bottom: 8px; border: 1px solid var(--line); border-radius: 12px; font-variant-numeric: tabular-nums; }
 .balance-line { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
 .balance-line.total { font-size: 15px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.balance-chains { display: flex; flex-direction: column; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.balance-chain { display: flex; flex-direction: column; gap: 4px; }
+.balance-chain > .balance-line > span { text-transform: capitalize; }

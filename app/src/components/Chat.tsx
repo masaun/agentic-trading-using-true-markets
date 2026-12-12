@@ -106,10 +106,18 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
       } catch (err) {
         upsertStep(id, { type: "step", id: `wtx${i}`, label, status: "error", detail: walletError(err) });
         patch(id, (t) => ({ ...t, reply: `The ${e.action} was not completed: ${walletError(err)}${sent.length ? " Earlier transactions of this action were sent." : ""}`, lendDone: sent.length ? { action: e.action, symbol: e.symbol, amount: e.amount, txs: sent } : undefined }));
+        recordLoan(e, sent);
         return;
       }
     }
     patch(id, (t) => ({ ...t, lendDone: { action: e.action, symbol: e.symbol, amount: e.amount, txs: sent, next: e.next } }));
+    recordLoan(e, sent);
+  }
+
+  /** Adds the action to the Lending / Borrowing history. The history is a convenience: a failure to save must not undo the action. */
+  function recordLoan(e: { action: LendQuote["action"]; symbol: string; amount: string }, sent: TxLink[]) {
+    if (!sent.length) return;
+    fetch("/api/lending/history", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: e.action, symbol: e.symbol, amount: e.amount, txs: sent.map((t) => ({ hash: t.hash })) }) }).catch(() => {});
   }
 
   /** Sign / Cancel on a loan quote. Sign: the server moves tokens if needed, then the connected wallet signs the Aave transactions. */

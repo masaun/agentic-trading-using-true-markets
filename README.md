@@ -105,7 +105,7 @@
 | Lending module | [`app/api/lending`](app/src/app/api/lending/): the `tmcli lend` command (move, lend, borrow, repay, withdraw), health-factor and Base-only checks, approval questions, and the Aave V4 client ([details](#lending-and-borrowing)) |
 | Aave V4 (Base) | The "Coinbase Stocks" market: bStocks as collateral, USDC borrowed, through [`@aave/client`](https://aave.com/docs/aave-v4/getting-started/typescript) |
 | Wallet registry (Base) | [Solidity contract](contracts/README.md) recording a connected wallet's True Markets wallets and trading policy |
-| Supabase PostgreSQL | Accounts, encrypted signer keys, orders, pending quotes and locks ([details](app/README.md#storage)) |
+| Supabase PostgreSQL | Accounts, encrypted signer keys, orders, lending history, pending quotes and locks ([details](app/README.md#storage)) |
 | Public data sources | Yahoo Finance RSS (news), Wikipedia and Wikidata (company details), image hosts named in the catalog (logos) |
 
 ### User flow
@@ -580,8 +580,8 @@ Not shown: NEAR AI turns each prompt into the `tmcli lend` command. The server a
 | **Trade** | Price chart (1h, 24h, Week, Month, Year), news and an **About** card for the selected asset, and the chat. The asset name opens **Select Asset**: your holdings and all stocks and ETFs, searchable and filterable by type and network ([details](app/README.md#market-pages-and-data-sources)) |
 | **Discover** | Every stock and ETF with price, daily change, token value and a 7-day trend; search, filters, favorites ([details](app/README.md#discover-page)) |
 | **Lending** | Aave V4 position on Base (collateral, debt, borrowing power, health factor), the bStocks held in each wallet with their collateral factor and APY, and a chat where the AI Trading Agent moves, lends, borrows, repays and withdraws on a prompt ([details](#lending-and-borrowing)) |
-| **Portfolio** | Value and 24-hour change, a value chart, Cash / Stocks / ETFs overview with profit and loss, **Balances** and **Order History** ([details](app/README.md#portfolio-page)) |
-| **History** | Orders placed from this app, with status and the Gateway's transaction hash ([details](app/README.md#history-page)) |
+| **Portfolio** | Value and 24-hour change, a value chart and a Cash / Stocks / ETFs overview over **both** the True Markets gateway wallet and the connected wallet; tabs **Balances**, **Trading Order History** and **Lending / Borrowing History** ([details](app/README.md#portfolio-page)) |
+| **History** | Two tabs: **Trading Order History** (via True Markets, gateway wallet: status and the Gateway's transaction hash) and **Lending / Borrowing History** (Aave V4 bStock market on Base, connected wallet) ([details](app/README.md#history-page)) |
 
 ## Supported chains & block explorers
 

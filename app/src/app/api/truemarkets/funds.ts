@@ -14,22 +14,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** An error whose message can be shown to the user as the reason a request was refused. */
 export class FundsError extends Error {}
 
-let catalog: { assets: DepositAsset[]; exp: number } | null = null;
+let catalog: { all: DepositAsset[]; exp: number } | null = null;
 
-/** Stablecoins and native coins on supported EVM chains. */
-export async function depositAssets(): Promise<DepositAsset[]> {
-  if (catalog && catalog.exp > Date.now()) return catalog.assets;
-  const assets = (await tm.listAssets()).flatMap((a): DepositAsset[] => {
+/** Every token on a supported EVM chain, in the Gateway catalog, and the chain's native coin. */
+async function evmAssets(): Promise<DepositAsset[]> {
+  if (catalog && catalog.exp > Date.now()) return catalog.all;
+  const all = (await tm.listAssets()).flatMap((a): DepositAsset[] => {
     const chain = evmChain(a.chain);
     if (a.venue !== "defi" || !chain || !a.address || !isAddress(a.address, { strict: false }) || a.decimals === undefined) return [];
     const native = a.address.toLowerCase() === NATIVE;
-    if (!a.stable && !native) return [];
-    return [{ assetId: a.id, symbol: a.symbol, chain: a.chain, decimals: a.decimals, evm: chain, token: native ? null : (a.address as Address) }];
+    return [{ assetId: a.id, symbol: a.symbol, chain: a.chain, decimals: a.decimals, evm: chain, token: native ? null : (a.address as Address), stable: !!a.stable }];
   });
+  catalog = { all, exp: Date.now() + 10 * 60_000 };
+  return all;
+}
+
+/** Tokens of the connected wallet worth showing: every catalog token, stablecoins first. */
+export const walletAssets = () => evmAssets().then((a) => [...a].sort(order));
+
+const order = (a: DepositAsset, b: DepositAsset) => Number(!a.token) - Number(!b.token) || a.chain.localeCompare(b.chain) || a.symbol.localeCompare(b.symbol);
+
+/** Stablecoins and native coins on supported EVM chains. */
+export async function depositAssets(): Promise<DepositAsset[]> {
   // Stablecoins first: they are the cash that buys spend.
-  assets.sort((a, b) => Number(!a.token) - Number(!b.token) || a.chain.localeCompare(b.chain) || a.symbol.localeCompare(b.symbol));
-  catalog = { assets, exp: Date.now() + 10 * 60_000 };
-  return assets;
+  return (await evmAssets()).filter((a) => a.stable || !a.token).sort(order);
 }
 
 async function balances(user: StoredUser): Promise<Pick<FundsOverview, "withdrawable" | "elsewhere">> {

@@ -29,6 +29,16 @@ create table if not exists tm_app.orders (
 );
 create index if not exists orders_newest on tm_app.orders (user_id, seq desc);
 
+-- Lending / borrowing actions (Aave V4 on Base) signed by the connected wallet. `seq` keeps the order they were saved in.
+create table if not exists tm_app.loans (
+  user_id text   not null references tm_app.users (user_id),
+  loan_id text   not null,
+  seq     bigint generated always as identity,
+  record  jsonb  not null,
+  primary key (user_id, loan_id)
+);
+create index if not exists loans_newest on tm_app.loans (user_id, seq desc);
+
 -- A signer key reserved before the Gateway user is created with it. The first key saved for a wallet wins.
 create table if not exists tm_app.pending_signers (
   external_ref_id text        primary key,
@@ -64,6 +74,7 @@ alter table tm_app.locks           add column if not exists true_markets_wallet_
 
 alter table tm_app.users           enable row level security;
 alter table tm_app.orders          enable row level security;
+alter table tm_app.loans           enable row level security;
 alter table tm_app.pending_signers enable row level security;
 alter table tm_app.pending_items   enable row level security;
 alter table tm_app.locks           enable row level security;

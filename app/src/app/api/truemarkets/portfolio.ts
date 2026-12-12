@@ -1,3 +1,4 @@
+import { connectedWalletBalances } from "./balances";
 import { listStocks } from "./catalog";
 import * as tm from "./client";
 import { isTestNetwork } from "./explorer";
@@ -11,6 +12,8 @@ export interface Holding {
   name?: string;
   icon?: string;
   chain?: string;
+  /** Where it is held: the True Markets gateway wallet, or the connected browser wallet. */
+  source: "gateway" | "connected";
   kind: HoldingKind;
   qty: number;
   price?: number;
@@ -83,7 +86,7 @@ async function holdingsHistory(holdings: Holding[]) {
 }
 
 /** Gateway `/v1/gateway/portfolio`: valued balances and PnL. */
-async function fromGateway(user: StoredUser): Promise<PortfolioView> {
+async function fromGateway(user: StoredUser, extra: Holding[]): Promise<PortfolioView> {
   const [p, describe] = await Promise.all([tm.getGatewayPortfolio(user), describer()]);
   const holdings = ((p.balances ?? []) as any[])
     .filter((b) => Number(b.total) > 0 && !isTestNetwork(b.chain ?? ""))
@@ -92,6 +95,7 @@ async function fromGateway(user: StoredUser): Promise<PortfolioView> {
       const pct = num(b.change_24h_pct);
       return {
         ...known,
+        source: "gateway",
         name: known.name ?? b.name,
         icon: known.icon ?? (String(b.icon ?? "").startsWith("https://") ? b.icon : undefined),
         chain: b.chain ?? b.venue,
@@ -103,6 +107,7 @@ async function fromGateway(user: StoredUser): Promise<PortfolioView> {
         unrealizedPnl: opt(b.cost_basis?.unrealized_pnl),
       };
     });
+  const all = [...holdings, ...extra];
   const usd = num(p.change_24h_usd);
   const pct = num(p.change_24h_pct);
   const notes: string[] = [];
@@ -111,20 +116,22 @@ async function fromGateway(user: StoredUser): Promise<PortfolioView> {
   if (gaps.unavailable_chains?.length) notes.push(`Balances are missing for: ${gaps.unavailable_chains.map((c: any) => c.chain).join(", ")}.`);
   if (gaps.unpriced?.length) notes.push(`No live price, excluded from totals: ${gaps.unpriced.join(", ")}.`);
   if (p.positions?.length) notes.push("Open perpetual positions are not listed here.");
+  if (extra.length) notes.push("Includes your connected wallet. The 24-hour change and profit and loss cover the True Markets gateway wallet only.");
+  const plus = (v: number | null, add: number) => (v === null ? null : v + add);
   return {
-    totalUsd: num(p.total_usd),
-    cashUsd: num(p.cash_usd),
+    totalUsd: plus(num(p.total_usd), sum(extra.map((h) => h.value))),
+    cashUsd: plus(num(p.cash_usd), sum(extra.filter((h) => h.kind === "cash").map((h) => h.value))),
     change24h: usd === null || pct === null ? undefined : { usd, pct: pct / 100 },
     unrealizedPnl: num(p.unrealized_pnl_usd),
     realizedPnl: num(p.realized_pnl_usd),
-    holdings,
-    history: await holdingsHistory(holdings),
+    holdings: all,
+    history: await holdingsHistory(all),
     notes,
   };
 }
 
 /** Fallback when the portfolio call fails: plain balances, priced with public market data. */
-async function fromBalances(user: StoredUser, reason: string): Promise<PortfolioView> {
+async function fromBalances(user: StoredUser, reason: string, extra: Holding[]): Promise<PortfolioView> {
   const [balances, describe] = await Promise.all([tm.getBalances(user), describer()]);
   const rows = ((balances.data ?? []) as any[]).filter((b) => Number(b.total ?? b.available) > 0 && !isTestNetwork(b.chain ?? ""));
   const quotes = await quotesFor(rows.map((b) => String(b.symbol)).filter((s) => !STABLES.has(s)));
@@ -132,8 +139,9 @@ async function fromBalances(user: StoredUser, reason: string): Promise<Portfolio
     const known = describe(b.symbol, !!b.stable || STABLES.has(b.symbol));
     const qty = Number(b.total ?? b.available);
     const price = known.kind === "cash" ? 1 : quotes[b.symbol]?.price;
-    return { ...known, chain: b.chain ?? b.venue, qty, price, value: price === undefined ? undefined : qty * price, change: quotes[b.symbol]?.change };
+    return { ...known, source: "gateway", chain: b.chain ?? b.venue, qty, price, value: price === undefined ? undefined : qty * price, change: quotes[b.symbol]?.change };
   });
+  holdings.push(...extra);
   const unpriced = holdings.filter((h) => h.value === undefined).map((h) => h.symbol);
   const notes = [`The Gateway portfolio could not be read (${reason}). Showing balances at public market prices, without profit and loss.`];
   if (unpriced.length) notes.push(`No price, excluded from totals: ${unpriced.join(", ")}.`);
@@ -148,10 +156,21 @@ async function fromBalances(user: StoredUser, reason: string): Promise<Portfolio
   };
 }
 
+/** The connected wallet's tokens as holdings, so that the portfolio covers both wallets. Empty if its chains cannot be read. */
+async function connectedHoldings(user: StoredUser): Promise<Holding[]> {
+  const [rows, describe] = await Promise.all([connectedWalletBalances(user).catch(() => []), describer()]);
+  return rows.map((b): Holding => {
+    const qty = Number(b.total);
+    return { ...describe(b.symbol, STABLES.has(b.symbol)), source: "connected", chain: b.chain, qty, value: b.value, price: b.value === undefined ? undefined : b.value / qty };
+  });
+}
+
+/** Both wallets: the True Markets gateway wallet and the connected browser wallet. */
 export async function getPortfolio(user: StoredUser): Promise<PortfolioView> {
+  const extra = await connectedHoldings(user);
   try {
-    return await fromGateway(user);
+    return await fromGateway(user, extra);
   } catch (e) {
-    return fromBalances(user, (e as Error).message);
+    return fromBalances(user, (e as Error).message, extra);
   }
 }

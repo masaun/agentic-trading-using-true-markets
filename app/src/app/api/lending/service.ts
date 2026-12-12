@@ -24,7 +24,7 @@ import * as tm from "../truemarkets/client";
 import { chainMatches } from "../truemarkets/explorer";
 import { confirmWithdrawal, prepareWithdrawal } from "../truemarkets/funds";
 import { marketData } from "../truemarkets/market";
-import { putPendingItem, takePendingItem, type StoredUser } from "../truemarkets/store";
+import { putPendingItem, saveLoan, takePendingItem, type StoredUser } from "../truemarkets/store";
 import {
   AaveError, BASE_CHAIN_ID, InsufficientBalance, UnsafeAction, buildTxs, findStock, loadMarkets, loadPosition, previewHealth, stocksOf, usdcOf,
   type Action, type Market, type Position, type Tx,
@@ -684,6 +684,10 @@ async function settleTransfer(user: StoredUser, market: Market, item: PendingLen
   step("move", label, "running");
   const r = await confirmWithdrawal(user, move.withdrawalId);
   step("move", label, "done", r.txHash ? `Tx: ${r.url ?? r.txHash}` : `Status: ${r.status}`);
+  // The move out of the True Markets wallet is part of the lending history. A failed save must not hide the transfer.
+  if (r.txHash) {
+    await saveLoan(user.userId, { loanId: randomUUID(), at: new Date().toISOString(), action: "transfer", symbol: item.symbol, amount: move.qty, txs: [{ chain: "base", hash: r.txHash, url: r.url }] }).catch(() => {});
+  }
 
   step("arrive", "Waiting for the tokens to arrive in your connected wallet", "running");
   // Any increase means it arrived: a network fee can come out of the amount on-chain even when the Gateway quotes none.

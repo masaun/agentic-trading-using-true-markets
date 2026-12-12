@@ -121,6 +121,7 @@ flowchart LR
   D -- "TLS, transaction pooler :6543" --> P
   subgraph P["Supabase PostgreSQL, schema tm_app"]
     U[("users")] --- O[("orders")]
+    LN[("loans")]
     PS[("pending_signers")]
     PI[("pending_items")]
     L[("locks")]
@@ -133,6 +134,7 @@ flowchart LR
 | --- | --- | --- | --- | --- |
 | `users` | Browser wallet | Gateway user id, wallets, signer key, policy copy | Signer key | Never by the app |
 | `orders` | Order | The order record | No | Never by the app (latest 100 are loaded) |
+| `loans` | Lending / borrowing action | The action, asset, amount and transaction hashes | No | Never by the app (latest 100 are loaded) |
 | `pending_signers` | Account being created | Reserved signer key | Yes | When the account is saved |
 | `pending_items` | Quote, chain question, withdrawal review | What to execute after the user's click | Yes | When taken, or after expiry when another of its kind is saved |
 | `locks` | Running critical section | Owner and expiry | No | On release |
@@ -497,6 +499,7 @@ bStocks (Coinbase tokenized stocks) as collateral and USDC as the loan, on Aave 
 | [api/lending/service.ts](src/app/api/lending/service.ts) | `lend` (the `tmcli lend` command: checks, balances, approval questions, quote), `settleLend` (the Sign step) and `overview` (the Lending page) |
 | [api/agent/pending.ts](src/app/api/agent/pending.ts) | Holds the question the Agent is waiting on (`approval`, `question`) |
 | [api/lending/route.ts](src/app/api/lending/route.ts) | `GET /api/lending`: position, balances in both wallets, markets |
+| [api/lending/history/route.ts](src/app/api/lending/history/route.ts) | `GET /api/lending/history` and `POST` (the chat records an action): the Lending / Borrowing History tab |
 | [api/lending/confirm/route.ts](src/app/api/lending/confirm/route.ts) | `POST /api/lending/confirm`: the Sign / Cancel buttons only. Streams steps, then (Aave actions) the transactions for the wallet |
 | [components/Lending.tsx](src/components/Lending.tsx) | The Lending page. Its chat is the same [`Chat`](src/components/Chat.tsx), which shows a loan quote and asks the connected wallet to send each transaction |
 | [agent-skills/references/lending.md](src/app/api/agent/agent-skills/references/lending.md) | The skill document the model reads for lending |
@@ -738,8 +741,10 @@ Each connected wallet address gets its own True Markets account, with one Solana
 
 | Element | Behaviour | Code |
 | --- | --- | --- |
-| Total balance | The USD value of the True Markets wallets, refreshed every minute and after a deposit or withdrawal. Exchange venues and tokens without a price are excluded; hidden on narrow screens, as is the top bar's **Deposit funds** | [TotalBalance.tsx](src/components/wallet/TotalBalance.tsx) |
-| Account menu | Click the connected wallet (top right): one card with the total balance and, inside it, each wallet's USD value and tokens, with deposit, withdraw and copy actions, the wallet link status, navigation and sign-out | [AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx) |
+| Total balance | The USD value of the True Markets gateway wallet **plus** the connected wallet, refreshed every minute and after a deposit or withdrawal. Exchange venues and tokens without a price are excluded; hidden on narrow screens, as is the top bar's **Deposit funds** | [TotalBalance.tsx](src/components/wallet/TotalBalance.tsx), [useAccountBalances.ts](src/components/wallet/useAccountBalances.ts) |
+| Account menu | Click the connected wallet (top right): **Total balance**, **Connected wallet** and **True Markets gateway wallet** in USD; the connected wallet by chain with each token; then the gateway wallet's tokens with deposit, withdraw and copy actions, the wallet link status, navigation and sign-out | [AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [BalanceSummary.tsx](src/components/wallet/BalanceSummary.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx) |
+
+The connected wallet's balances come from `GET /api/balances/connected`, which reads Base, Ethereum, Arbitrum, Optimism, Polygon and Robinhood chain on-chain with each chain's public RPC: the native coin and every token of the True Markets asset catalog on that chain (one batched call per chain). A chain whose RPC fails is left out. Prices: stablecoins $1, then the Gateway's, then public market quotes; a token without a price shows its amount only and is left out of totals. See `connectedWalletBalances` in [balances.ts](src/app/api/truemarkets/balances.ts).
 
 ### Price chart
 
@@ -811,15 +816,22 @@ For production, consider serving logos through your own server and using license
 
 ### Portfolio page
 
-**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and two tabs: **Balances** (quantity, price, daily change, value, allocation, unrealized profit and loss; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown) and **Order History**. Selecting a stock or ETF row opens it on **Trade**.
+**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and three tabs: **Balances** (both wallets; quantity, price, daily change, value, allocation, unrealized profit and loss; each row names its wallet; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown), **Trading Order History** and **Lending / Borrowing History** ([History page](#history-page)). Selecting a stock or ETF row opens it on **Trade**.
 
-[Portfolio.tsx](src/components/Portfolio.tsx) calls [`/api/portfolio`](src/app/api/portfolio/route.ts), built by [portfolio.ts](src/app/api/truemarkets/portfolio.ts). Balances, valuations and profit and loss come from the Gateway (`GET /v1/gateway/portfolio`), without test network balances. The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a stand-in Gateway.
+[Portfolio.tsx](src/components/Portfolio.tsx) calls [`/api/portfolio`](src/app/api/portfolio/route.ts), built by [portfolio.ts](src/app/api/truemarkets/portfolio.ts). Balances, valuations and profit and loss of the True Markets gateway wallet come from the Gateway (`GET /v1/gateway/portfolio`), without test network balances. The connected wallet's tokens ([above](#header-and-account-menu)) are added to the holdings, the totals, the Cash / Stocks / ETFs overview and the chart. The 24-hour change and profit and loss cover the gateway wallet only. The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a stand-in Gateway.
 
 ### History page
 
-**History** in the left menu (also the Portfolio page's **Order History** tab) lists the orders placed from this app: time, side, asset, amount, network, status and **transaction hash**, linked to its mainnet block explorer.
+**History** in the left menu has two tabs, which are also the last two tabs of the Portfolio page:
 
-[Panels.tsx](src/components/Panels.tsx) calls [`/api/orders`](src/app/api/orders/route.ts) when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. The latest 100 orders are listed. Deposits and withdrawals are not. Where hashes come from: [Transaction hashes and order status](#transaction-hashes-and-order-status).
+| Tab | Wallet | Venue | Lists | Source |
+| --- | --- | --- | --- | --- |
+| **Trading Order History** | True Markets gateway wallet | True Markets | Orders placed from this app: time, side, asset, amount, network, status and **transaction hash** | [`/api/orders`](src/app/api/orders/route.ts) |
+| **Lending / Borrowing History** | Connected wallet | Aave V4 (Coinbase bStock market) on Base | Lend, withdraw, borrow, repay, and the move of a bStock out of the True Markets wallet: time, action, asset, amount, network and **transaction hash** | [`/api/lending/history`](src/app/api/lending/history/route.ts), table `loans` |
+
+Hashes are linked to the mainnet block explorer. The chat records a lending action after the connected wallet has sent its transactions (`POST /api/lending/history`: the hashes are the wallet's own report and the explorer link is built by the server). The server records the move out of the True Markets wallet itself (`settleTransfer`).
+
+[Panels.tsx](src/components/Panels.tsx) (`TradingHistory`, `LendingHistory`) loads each tab when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. The latest 100 orders are listed. Deposits and withdrawals are not. Where hashes come from: [Transaction hashes and order status](#transaction-hashes-and-order-status).
 
 ## Agent skill & CLI
 
