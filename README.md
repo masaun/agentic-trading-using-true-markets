@@ -1,4 +1,4 @@
-# Agentic Trading using True Markets
+# Agentic Stock Trading & Borrowing/Lending dApp
 
 ## Introduction
 
@@ -61,6 +61,8 @@
 - [Quick start](#quick-start)
 - [Repository layout](#repository-layout)
 - [Demo video](#demo-video)
+  - [Agentic Stock Trading (using True Markets's gateway API)](https://youtu.be/ZQokK7X_bIQ)
+  - [Agentic Stock-backed loan on AAVE v4's Coinbase Stock Market](https://youtu.be/oZddszWmubk)
 - [Detailed docs of this project](#detailed-docs-of-this-project)
 - [Reference](#reference)
 
@@ -103,7 +105,7 @@
 | NEAR AI Cloud | Confidential (TEE), OpenAI-compatible inference ([details](#how-near-ai-is-used)) |
 | True Markets | Accounts and wallets, assets, quotes, orders, execution, balances and market data ([details](#how-true-marketss-api-is-used)) |
 | Lending module | [`app/api/lending`](app/src/app/api/lending/): the `tmcli lend` command (move, lend, borrow, repay, withdraw), health-factor and Base-only checks, approval questions, and the Aave V4 client ([details](#lending-and-borrowing)) |
-| Aave V4 (Base) | The "Coinbase Stocks" market: bStocks as collateral, USDC borrowed, through [`@aave/client`](https://aave.com/docs/aave-v4/getting-started/typescript) |
+| Aave V4 (Base) | The ["Coinbase Stocks" market](https://pro.aave.com/explore/market/ODQ1Mzo6MHgxNzkwNURiMGU0QTM1MTQ0Njc1Mzk5NTZjMDg0MTgwNjE2QUU3QjhE): bStocks as collateral, USDC borrowed, through [`@aave/client`](https://aave.com/docs/aave-v4/getting-started/typescript) |
 | Wallet registry (Base) | [Solidity contract](contracts/README.md) recording a connected wallet's True Markets wallets and trading policy |
 | Supabase PostgreSQL | Accounts, encrypted signer keys, orders, lending history, pending quotes and locks ([details](app/README.md#storage)) |
 | Public data sources | Yahoo Finance RSS (news), Wikipedia and Wikidata (company details), image hosts named in the catalog (logos) |
@@ -301,7 +303,7 @@ Funds move between three places. "Withdraw", "deposit", "move" and "lend" name n
 | --- | --- |
 | **True Markets wallet** | The gateway wallet that holds what you buy and deposit |
 | **Connected wallet** | Your browser wallet |
-| **Aave V4** | The Coinbase Stocks market on Base: bStocks as collateral, USDC borrowed |
+| **Aave V4** | The [Coinbase Stocks market](https://pro.aave.com/explore/market/ODQ1Mzo6MHgxNzkwNURiMGU0QTM1MTQ0Njc1Mzk5NTZjMDg0MTgwNjE2QUU3QjhE) on Base: bStocks as collateral, USDC borrowed |
 
 | From → to | What the Agent does | Command |
 | --- | --- | --- |
@@ -418,7 +420,7 @@ Storage, enforcement and 24-hour counting: [app/README.md](app/README.md#trading
 
 ## Lending and borrowing
 
-The **Lending** page (left menu) shows the user's [Aave V4](https://aave.com/docs/aave-v4/getting-started/typescript) position on Base, and its chat lets the AI Trading Agent lend and borrow on the user's behalf. Collateral is a **bStock**: a [Coinbase tokenized stock](https://docs.base.org/sdks/tokenized-stocks/overview) (`AAPLC`, `AMZNC`, `GOOGLC`, `METAC`, `MSFTC`, `NVDAC`, `SPCXC`, `TSLAC`, as Aave lists them today). The only borrowable asset is **USDC**.
+The **Lending** page (left menu) shows the user's [Aave V4](https://aave.com/docs/aave-v4/getting-started/typescript) position on Base, and its chat lets the AI Trading Agent lend and borrow on the user's behalf. The market is the [Coinbase Stocks market on Aave](https://pro.aave.com/explore/market/ODQ1Mzo6MHgxNzkwNURiMGU0QTM1MTQ0Njc1Mzk5NTZjMDg0MTgwNjE2QUU3QjhE). Collateral is a **bStock**: a [Coinbase tokenized stock](https://docs.base.org/sdks/tokenized-stocks/overview) (`AAPLC`, `AMZNC`, `GOOGLC`, `METAC`, `MSFTC`, `NVDAC`, `SPCXC`, `TSLAC`, as Aave lists them today). The only borrowable asset is **USDC**.
 
 ### The three flows
 
@@ -571,17 +573,17 @@ Not shown: NEAR AI turns each prompt into the `tmcli lend` command. The server a
 | Without the link (registry on) | No quote or signature, from the chat, `tmcli` or HTTP. Deposits, withdrawals and read-only commands still work |
 | Chat lock | The prompt box opens once the wallet is linked (registry on) **and** a policy is saved. Until then the chat says what to do. The server enforces the link; the saved-policy requirement is the chat screen's only ([details](app/README.md#chat-lock)) |
 | Funds | **Deposit funds** sends a stablecoin or native ETH from the browser wallet to the True Markets EVM wallet. **Withdraw** sends a balance back to it, after a review step ([limits](app/README.md#deposit-and-withdraw)) |
-| Total balance | The USD value of the True Markets wallets, in the top bar and in the account menu |
+| Balances | In the top bar and the account menu: the **total** USD value of the True Markets gateway wallet plus the connected wallet, and each wallet's own value. The account menu shows the connected wallet as a card with one sub-card per chain |
 
 ## Pages
 
 | Page | What you see |
 | --- | --- |
-| **Trade** | Price chart (1h, 24h, Week, Month, Year), news and an **About** card for the selected asset, and the chat. The asset name opens **Select Asset**: your holdings and all stocks and ETFs, searchable and filterable by type and network ([details](app/README.md#market-pages-and-data-sources)) |
+| **Trade** | Price chart (1h, 24h, Week, Month, Year), news and an **About** card for the selected asset, and the chat, whose empty state offers example prompts for trading and for **Lend**, **Borrow** and **Repay**. The asset name opens **Select Asset**: your holdings and all stocks and ETFs, searchable and filterable by type and network ([details](app/README.md#market-pages-and-data-sources)) |
 | **Discover** | Every stock and ETF with price, daily change, token value and a 7-day trend; search, filters, favorites ([details](app/README.md#discover-page)) |
 | **Lending** | Aave V4 position on Base (collateral, debt, borrowing power, health factor), the bStocks held in each wallet with their collateral factor and APY, and a chat where the AI Trading Agent moves, lends, borrows, repays and withdraws on a prompt ([details](#lending-and-borrowing)) |
 | **Portfolio** | Value and 24-hour change, a value chart and a Cash / Stocks / ETFs overview over **both** the True Markets gateway wallet and the connected wallet; tabs **Balances**, **Trading Order History** and **Lending / Borrowing History** ([details](app/README.md#portfolio-page)) |
-| **History** | Two tabs: **Trading Order History** (via True Markets, gateway wallet: status and the Gateway's transaction hash) and **Lending / Borrowing History** (Aave V4 bStock market on Base, connected wallet) ([details](app/README.md#history-page)) |
+| **History** | Two tabs: **Trading Order History** (via True Markets, gateway wallet: status and the Gateway's transaction hash) and **Lending / Borrowing History** (Aave V4 bStock market on Base, connected wallet: time, action, asset, amount, platform, network and transaction hash) ([details](app/README.md#history-page)) |
 
 ## Supported chains & block explorers
 
@@ -628,7 +630,11 @@ npm run db:setup && npm run dev      # http://localhost:3000
 
 ## Demo video
 
-- https://youtu.be/ZQokK7X_bIQ
+There are 2 demo videos that is done the following each user flow: 
+- Agentic Stock Trading (using True Markets's gateway API): https://youtu.be/ZQokK7X_bIQ
+
+- Agentic Stock-backed loan on AAVE v4's Coinbase Stock Market: https://youtu.be/oZddszWmubk
+
 
 ## Detailed docs of this project
 

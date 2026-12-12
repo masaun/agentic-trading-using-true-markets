@@ -560,7 +560,7 @@ The True Markets Gateway signs orders and transfers only. It has no endpoint for
 
 | Item | Source |
 | --- | --- |
-| Markets, collateral factors, APYs, status | `reserves` for chain 8453 (the "Coinbase Stocks" spoke) |
+| Markets, collateral factors, APYs, status | `reserves` for chain 8453 (the ["Coinbase Stocks" spoke](https://pro.aave.com/explore/market/ODQ1Mzo6MHgxNzkwNURiMGU0QTM1MTQ0Njc1Mzk5NTZjMDg0MTgwNjE2QUU3QjhE)) |
 | Position | `userPositions`, `userSupplies`, `userBorrows` |
 | Health factor after an action | `preview` (an error variant is a refusal) |
 | Balances in the True Markets wallet | Gateway `GET /v1/gateway/balances`, and `GET /v1/gateway/assets` to confirm the token address equals Aave's |
@@ -701,6 +701,7 @@ flowchart TD
 
 | Topic | Behaviour |
 | --- | --- |
+| Example prompts | An empty **Trade** chat shows the trade examples (`Buy $50 of SPY`, …) and, below them, **Lend**, **Borrow** and **Repay** chips (`Lend 1 TSLAC`, `Borrow 50 USDC`, `Repay 50 USDC`) for Aave V4's Coinbase Stocks market on Base. A chip fills the prompt box; nothing is sent until the user sends it ([Chat.tsx](src/components/Chat.tsx)) |
 | While locked | The prompt box (placeholder **Link your wallet on Base first** or **Set a trading policy first**), **Send** and chain buttons are disabled; example prompts are hidden |
 | Link unlocking | The link check passes at once when the transaction confirms, wherever **Link on Base** was clicked. If the app stops waiting first, **Check again** asks the registry again |
 | Policy unlocking | Read again each time the chat opens, so returning from the Policy page is enough. If a save confirms on Base after that, click **Check again** |
@@ -742,7 +743,7 @@ Each connected wallet address gets its own True Markets account, with one Solana
 | Element | Behaviour | Code |
 | --- | --- | --- |
 | Total balance | The USD value of the True Markets gateway wallet **plus** the connected wallet, refreshed every minute and after a deposit or withdrawal. Exchange venues and tokens without a price are excluded; hidden on narrow screens, as is the top bar's **Deposit funds** | [TotalBalance.tsx](src/components/wallet/TotalBalance.tsx), [useAccountBalances.ts](src/components/wallet/useAccountBalances.ts) |
-| Account menu | Click the connected wallet (top right): **Total balance**, **Connected wallet** and **True Markets gateway wallet** in USD; the connected wallet by chain with each token; then the gateway wallet's tokens with deposit, withdraw and copy actions, the wallet link status, navigation and sign-out | [AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [BalanceSummary.tsx](src/components/wallet/BalanceSummary.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx) |
+| Account menu | Click the connected wallet (top right): **Total balance**, **Connected wallet** and **True Markets gateway wallet** in USD; a **Connected wallet** card with one sub-card per chain, each listing its tokens (the same card style as the gateway wallet's); then the gateway wallet's tokens with deposit, withdraw and copy actions, the wallet link status, navigation and sign-out | [AccountMenu.tsx](src/components/wallet/AccountMenu.tsx), [BalanceSummary.tsx](src/components/wallet/BalanceSummary.tsx), [WalletCards.tsx](src/components/wallet/WalletCards.tsx) |
 
 The connected wallet's balances come from `GET /api/balances/connected`, which reads Base, Ethereum, Arbitrum, Optimism, Polygon and Robinhood chain on-chain with each chain's public RPC: the native coin and every token of the True Markets asset catalog on that chain (one batched call per chain). A chain whose RPC fails is left out. Prices: stablecoins $1, then the Gateway's, then public market quotes; a token without a price shows its amount only and is left out of totals. See `connectedWalletBalances` in [balances.ts](src/app/api/truemarkets/balances.ts).
 
@@ -816,7 +817,7 @@ For production, consider serving logos through your own server and using license
 
 ### Portfolio page
 
-**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and three tabs: **Balances** (both wallets; quantity, price, daily change, value, allocation, unrealized profit and loss; each row names its wallet; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown), **Trading Order History** and **Lending / Borrowing History** ([History page](#history-page)). Selecting a stock or ETF row opens it on **Trade**.
+**Portfolio** in the left menu shows the account's value and 24-hour change, a value chart (1W / 1M / All), an overview of Cash / Stocks / ETFs with unrealized and realized profit and loss, and three tabs: **Balances** (both wallets; quantity, price, daily change, value, allocation, unrealized profit and loss; each row names its wallet; **Hide Dust** hides other tokens under $1; cash, stocks and ETFs are always shown; tokens that are none of these are grouped as **Crypto & other**), **Trading Order History** and **Lending / Borrowing History** ([History page](#history-page)). Selecting a stock or ETF row opens it on **Trade**.
 
 [Portfolio.tsx](src/components/Portfolio.tsx) calls [`/api/portfolio`](src/app/api/portfolio/route.ts), built by [portfolio.ts](src/app/api/truemarkets/portfolio.ts). Balances, valuations and profit and loss of the True Markets gateway wallet come from the Gateway (`GET /v1/gateway/portfolio`), without test network balances. The connected wallet's tokens ([above](#header-and-account-menu)) are added to the holdings, the totals, the Cash / Stocks / ETFs overview and the chart. The 24-hour change and profit and loss cover the gateway wallet only. The chart values today's holdings at past daily closes, so it is not the account's actual history. If the call fails, plain balances are shown at public market prices. This path has been tested only against a stand-in Gateway.
 
@@ -827,9 +828,9 @@ For production, consider serving logos through your own server and using license
 | Tab | Wallet | Venue | Lists | Source |
 | --- | --- | --- | --- | --- |
 | **Trading Order History** | True Markets gateway wallet | True Markets | Orders placed from this app: time, side, asset, amount, network, status and **transaction hash** | [`/api/orders`](src/app/api/orders/route.ts) |
-| **Lending / Borrowing History** | Connected wallet | Aave V4 (Coinbase bStock market) on Base | Lend, withdraw, borrow, repay, and the move of a bStock out of the True Markets wallet: time, action, asset, amount, network and **transaction hash** | [`/api/lending/history`](src/app/api/lending/history/route.ts), table `loans` |
+| **Lending / Borrowing History** | Connected wallet | Aave V4 (Coinbase bStock market) on Base | Lend, withdraw, borrow, repay, and the move of a bStock out of the True Markets wallet: time, action, asset, amount, **platform**, network and **transaction hash** | [`/api/lending/history`](src/app/api/lending/history/route.ts), table `loans` |
 
-Hashes are linked to the mainnet block explorer. The chat records a lending action after the connected wallet has sent its transactions (`POST /api/lending/history`: the hashes are the wallet's own report and the explorer link is built by the server). The server records the move out of the True Markets wallet itself (`settleTransfer`).
+Hashes are linked to the mainnet block explorer. The chat records a lending action after the connected wallet has sent its transactions (`POST /api/lending/history`: the hashes are the wallet's own report and the explorer link is built by the server, and the server sets the **Platform**, `AAVE v4` today; a record saved before the column existed shows `AAVE v4` too). The server records the move out of the True Markets wallet itself (`settleTransfer`).
 
 [Panels.tsx](src/components/Panels.tsx) (`TradingHistory`, `LendingHistory`) loads each tab when shown and every minute. [orders.ts](src/app/api/truemarkets/orders.ts) first asks the Gateway about up to 10 recent orders that have not settled, so pending ones gain their status and hash. The latest 100 orders are listed. Deposits and withdrawals are not. Where hashes come from: [Transaction hashes and order status](#transaction-hashes-and-order-status).
 
