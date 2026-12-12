@@ -40,14 +40,18 @@ It asks in the chat and waits for "yes" or "no" (5 minutes). The server reads th
 | "Lend all" with nothing in the connected wallet, but tokens in True Markets | Move them there first? | Quotes the transfer |
 | "Withdraw" with nothing on Aave, but tokens in True Markets | Did you mean move them? | Quotes the transfer |
 
-## Vague withdrawals
+## Where from, where to
 
-"Withdraw funds", "Move funds to connected wallet" and "Withdraw 2 TSLAC" do not say where from. The app asks before the model is called, with one button per choice:
+"Withdraw", "deposit", "move" and "lend" do not name a place. Three places exist: the **True Markets wallet**, the **connected wallet** and **Aave V4**. The app reads both ends before the model is called, and asks when one is unclear.
 
-| Button | Sends | Runs |
+| From → to | Command | Prompt that names both ends |
 | --- | --- | --- |
-| True Markets wallet: all NVDAC | "Move all NVDAC from my True Markets wallet to my connected wallet" | `lend transfer NVDAC all` |
-| Aave V4: all TSLAC | "Withdraw all TSLAC from Aave" | `lend withdraw TSLAC all` |
+| True Markets wallet → connected wallet (bStocks, USDC) | `lend transfer NVDAC all` | "Move all NVDAC from my True Markets wallet to my connected wallet" |
+| Connected wallet → Aave | `lend deposit NVDAC all` | "Lend all NVDAC from my connected wallet to Aave" |
+| Aave → connected wallet | `lend withdraw TSLAC all` | "Withdraw all TSLAC from Aave to my connected wallet" |
+| Other assets (ETH, …), or into the True Markets wallet | none | The wallet menu: **Withdraw** / **Deposit** |
+
+Unclear (asks, one button per choice): "Withdraw funds", "Deposit funds", "Move funds to my connected wallet", "Withdraw 2 TSLAC".
 
 ## Rules the CLI enforces
 

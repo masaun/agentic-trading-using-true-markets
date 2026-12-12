@@ -165,16 +165,19 @@ function firstStep(h: Holding): string {
   const symbol = h.market.symbol.toUpperCase();
   return h.wallet > 0
     ? `Lend ${plain(h.wallet, h.market.decimals)} ${symbol}`
-    : `Move ${plain(h.tm, h.market.decimals)} ${symbol} to my connected wallet`;
+    : `Move ${plain(h.tm, h.market.decimals)} ${symbol} from my True Markets wallet to my connected wallet`;
 }
 
 /**
  * Lending exists for bStocks on Base only. A prompt that names another chain, or a stock that is not a bStock Aave lists,
  * is refused with a pointer to the bStocks the user holds on Base.
  */
-async function chainGate(user: StoredUser, ctx: Ctx, markets: Market[], symbol: string | undefined): Promise<CmdResult | undefined> {
+async function chainGate(user: StoredUser, ctx: Ctx, markets: Market[], symbol: string | undefined, action?: LendAction): Promise<CmdResult | undefined> {
   const others = chainsInText(ctx.viaAgent ? ctx.prompt ?? "" : "").filter((c) => !chainMatches(c, "base"));
   const unlisted = !!symbol && !findStock(markets, symbol) && !/^usdc?$/i.test(symbol);
+  if (!others.length && unlisted && action === "transfer") {
+    return ask(`I only move bStocks (${stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}) and USDC out of your True Markets wallet here, and ${symbol!.toUpperCase()} is neither. For other assets, such as ETH, open the wallet menu: Withdraw sends from your True Markets wallet to your connected wallet. Nothing was done.`, { rejected: true });
+  }
   if (!others.length && !unlisted) return undefined;
   const why = others.length
     ? `Lending and borrowing work only with bStocks on Base mainnet, not on ${others.map(chainLabel).join(", ")}.`
@@ -265,7 +268,7 @@ export async function lend(p: Parsed, ctx: Ctx): Promise<CmdResult> {
     const action = sub as LendAction;
     const raw = p.positionals[1];
     if (!raw) return ask(`Which asset? ${action === "borrow" || action === "repay" ? "USDC" : stocksOf(markets).map((m) => m.symbol.toUpperCase()).join(", ")}.`);
-    const rejected = await chainGate(user, ctx, markets, raw);
+    const rejected = await chainGate(user, ctx, markets, raw, action);
     if (rejected) return rejected;
     // Borrowing and repaying are in USDC. Collateral is always a bStock.
     const usdc = usdcOf(markets)!;
@@ -419,7 +422,7 @@ async function quoteTransfer(ctx: Ctx, market: Market, rawAmount: string | undef
   const [h] = await holdings(ctx.user, [market]);
   step("balance", "Reading both of your wallets on Base", "done", `True Markets ${qtyText(h.tm)} ${symbol} · connected ${qtyText(h.wallet)} ${symbol}`);
   if (h.tm <= 0) refuse(`Your True Markets wallet holds no ${symbol} on Base.${h.wallet > 0 ? ` Your connected wallet already holds ${qtyText(h.wallet)}.` : ""}`);
-  if (!rawAmount) return ask(`How much ${symbol} should I move to your connected wallet? Your True Markets wallet holds ${qtyText(h.tm)}. Reply for example “Move ${plain(h.tm, market.decimals)} ${symbol} to my connected wallet”.`);
+  if (!rawAmount) return ask(`How much ${symbol} should I move to your connected wallet? Your True Markets wallet holds ${qtyText(h.tm)}. Reply for example “Move ${plain(h.tm, market.decimals)} ${symbol} from my True Markets wallet to my connected wallet”.`);
   const amount = /^all$/i.test(rawAmount) ? plain(h.tm, market.decimals) : amountArg(rawAmount, market.decimals);
   const n = Number(amount);
   if (n > h.tm + 1e-9) {

@@ -34,7 +34,7 @@ The commands enforce these (swaps excepted), whoever the caller is. The full rul
 | Trading policy | Checked at `trade` and again at `confirm`. A refusal ends trading for that run. The `policy` command is read-only | [Trading policy](../../../../../README.md#trading-policy) |
 | Lending | Three separate flows: `lend transfer` (True Markets → connected wallet), `lend deposit`, `lend borrow`. These, `withdraw` and `repay` only quote, and are signed in the web app, so `confirm` does not apply. Base only and bStocks only | [Lending and borrowing](../../../../../README.md#lending-and-borrowing) |
 | Approval | A risky borrow, a high fee, a short balance or an unchecked health factor makes the CLI ask. Only the user's "yes" in the chat continues; the LLM cannot give it | [Approval questions](../../../../../README.md#approval-questions) |
-| Unclear requests | The model asks, with options where it can. A withdrawal that does not say where from, what or how much is asked about by the server before the model is called | [Unclear requests](../../../../../README.md#unclear-requests) |
+| Unclear requests | The model asks, with options where it can. Where funds come from and go to (True Markets wallet, connected wallet, Aave V4) is read by the server before the model is called: unclear, it asks; clear, it runs the exact `lend` command | [Where funds come from, and where they go](../../../../../README.md#where-funds-come-from-and-where-they-go) |
 | Swaps | None. Instructions in `SKILL.md`, not a check in the CLI: the model runs no `trade` and replies with two orders. The offline parser does not apply them | [Swaps](../../../../../README.md#swaps) |
 
 ## Reference

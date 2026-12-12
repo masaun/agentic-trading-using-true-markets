@@ -64,7 +64,7 @@
   <text x="566" y="366" class="t">③ Quote: on-chain order, not yet executed</text>
   <text x="566" y="384" class="t">④ Sign: the user clicks Sign or Cancel; the LLM cannot</text>
   <text x="566" y="402" class="t">⑤ Settle: check link and policy again, sign, execute</text>
-  <text x="566" y="416" class="em">Unclear request: asks, with options to click (clarify.ts)</text>
+  <text x="566" y="416" class="em">Unclear or funds route: asks, with options (clarify.ts)</text>
   <text x="566" y="430" class="s">Up to 6 LLM turns. Swaps: no trade, reply with two orders.</text>
   <text x="566" y="444" class="s">The LLM never receives API credentials or signer keys.</text>
   <rect x="24" y="394" width="406" height="98" rx="8" class="box ag"/>
@@ -182,7 +182,7 @@
   <text x="20" y="1346" class="h" style="font-size:15px">Lending: three flows, one prompt each (Base only)</text>
   <rect x="24" y="1360" width="284" height="112" rx="8" class="box ex"/>
   <text x="38" y="1382" class="h">① Move</text>
-  <text x="38" y="1402" class="t">"Move 0.5 NVDAC to my wallet"</text>
+  <text x="38" y="1402" class="t">"Move 0.5 NVDAC from True Markets"</text>
   <text x="38" y="1418" class="s">True Markets wallet → connected wallet</text>
   <text x="38" y="1434" class="s">Signed by the server (Gateway transfer)</text>
   <text x="38" y="1450" class="s">Asks first: fee over 5%, balance short</text>

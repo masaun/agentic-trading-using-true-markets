@@ -843,7 +843,7 @@ The Agent asks instead of guessing. An `options` event makes the chat show one b
 
 | Who asks | When | Options | Code |
 | --- | --- | --- | --- |
-| Server, before the LLM | A withdrawal or move whose source, asset or amount is missing | Built from the True Markets balances (bStocks, USDC) and the Aave supplies, up to 8 | [clarify.ts](src/app/api/agent/clarify.ts) |
+| Server, before the LLM | Funds moving between the True Markets wallet, the connected wallet and Aave V4 with an end, the asset or the amount unclear | One button per balance that fits, up to 8. A clear order is not asked: it runs as the exact `lend` command | [clarify.ts](src/app/api/agent/clarify.ts) (`readRoute`, `planRoute`) |
 | `trade` | No chain named | The chains that list the ticker (a `chains` event) | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
 | `trade` | The ticker is listed only under issuers' symbols | The same order with each listing, up to 8 | [commands.ts](src/app/api/agent/agent-skills/scripts/cli/commands.ts) |
 | LLM | Anything else it cannot understand | Written by the model: up to 6, each up to 200 characters, shown in full on the button | [SKILL.md](src/app/api/agent/agent-skills/SKILL.md), [llm.ts](src/app/api/agent/llm.ts) (`parseOptions`) |
@@ -852,8 +852,11 @@ The Agent asks instead of guessing. An `options` event makes the chat show one b
 | Detail | Behaviour |
 | --- | --- |
 | Memory | An open question from the server or the LLM is held as a `question` item (encrypted, one per user, 5 minutes), so a typed answer such as "from Aave" is read with the original request. The local parser reads only full orders |
-| While a question is open | The server's withdrawal check is skipped when the LLM is configured, so the model that asked reads the answer. A chain name also goes to the model unless an order is waiting for a chain |
-| Left to the LLM | A sentence with words the withdrawal check does not know, such as another destination or "How do I withdraw?" |
+| While a question is open | A clear order still runs at once. An unclear one is left to the LLM, so the model that asked reads the answer. A chain name also goes to the model unless an order is waiting for a chain |
+| Routes | `readRoute` reads the verb and both ends (`from` / `to`: True Markets wallet, connected wallet, Aave V4). The verb settles an end only where one choice is left (see the [root README](../README.md#where-funds-come-from-and-where-they-go)). `planRoute` then returns `run` (the exact `lend transfer\|deposit\|withdraw`, the LLM is not called), `ask` or `explain` |
+| Contradictions | `clashing()` catches a verb that does not fit an end ("withdraw … to Aave", "deposit … from my True Markets wallet", "lend … from Aave", the same place twice) and asks with the moves that exist. Nothing is implied for them |
+| Not by chat | `lend transfer ETH` is never run: other assets than bStocks and USDC, and a move into the True Markets wallet, are explained with a pointer to the wallet menu. `lend` itself also refuses a transfer of such an asset, naming the wallet menu |
+| Left to the LLM | A sentence with words the route reader does not know, such as another destination or "How do I withdraw?" |
 | Nothing to offer | The Agent says it found nothing it can withdraw, and points to **Withdraw** in the wallet menu |
 | Balances unreadable | If the Aave markets cannot be loaded, the request goes on to the LLM. If only the Aave position fails, the question says so |
 | Funds | Asking is read-only. A clicked option still ends in a quote that needs **Sign** |
@@ -865,7 +868,7 @@ The Agent asks instead of guessing. An `options` event makes the chat show one b
 | `app/session.ts`, `app/api/auth/` | Signed session and sign-in cookies; `challenges.ts` (trusted origin, EIP-4361 message), `nonce`, `verify` |
 | `app/page.tsx`, `components/*` | UI: Sidebar, PriceChart, AssetPicker, AssetInfo, AssetLogo, AssetLabels, NewsPanel, TickerTape, Chat, ResultTable, Transaction (status and hash links), Discover, Lending, Portfolio, Panels (History), Policy, ConnectButton, `use*` data hooks, `wallet/` (EIP-6963 discovery, sign-in, total balance, account menu, deposit and withdraw dialogs, Base wallet link) |
 | `app/api/*/route.ts` | HTTP routes: `account`, `registry`, `auth/*`, `balances`, `funds/*`, `agent` (NDJSON stream), `agent/confirm`, `agent/agent-skills`, `lending`, `lending/confirm`, `policy`, `orders`, `portfolio`, `prices`, `tickers`, `quotes`, `trending`, `markets`, `news`, `profile` |
-| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `clarify.ts` (questions for vague withdrawals), `pending.ts` (held quotes, chain questions, approval questions), `types.ts` |
+| `app/api/agent/` (beside its route) | Agent: `index.ts` (LLM ⇄ CLI loop), `llm.ts` (NEAR AI, skill loading, output validation), `clarify.ts` (where funds come from and go to: questions and exact commands), `pending.ts` (held quotes, chain questions, approval questions), `types.ts` |
 | `app/api/agent/agent-skills/` | [Agent Skill](https://agentskills.io): `SKILL.md`, `references/`, `route.ts` (`/api/agent/agent-skills`), `scripts/cli/` (`commands.ts`, `parse.ts`, `tmcli.mjs`) |
 | `app/api/lending/` | Lending on Aave V4: `aave.ts` (client), `service.ts` (`tmcli lend`, Sign step, page data), `route.ts` (`/api/lending`), `confirm/route.ts` |
 | `app/api/policy/` | `policy.ts` (rules and validation), `source.ts` (policy in force, page view), `onchain.ts` (registry reads and `setPolicy` calls), `usage.ts` (24-hour usage), `route.ts` (`/api/policy`) |
@@ -898,7 +901,7 @@ The Agent asks instead of guessing. An `options` event makes the chat show one b
 | 2026-11-27 | A stand-in Gateway enforcing the published request rules; the contract on a local chain with Base's chain ID | Sizing and venue, each policy rule, 24-hour usage and paging, saving and reading on Base through a test wallet in a browser, refusal when Base is unreadable |
 | 2026-12-08 | The live Aave V4 API (read-only, a wallet with no position) | Base is listed; reserves, collateral factors and the plan for a deposit (approve, then supply) and an insufficient balance; the `preview` health-factor shape; chain detection in lending prompts. The production build compiled, and the two lending routes answer `401` without a session. The Lending page and the chat flow were not exercised in a browser |
 | 2026-12-10 | A script with stand-in wallet, Gateway, Aave and database modules, running the real agent (local parser) and lending code | The three flows; each approval question for a short balance, a high fee, an ambiguous withdraw and a risky or unchecked borrow; yes, no and a stale yes; refusal under 1.05 and when Aave says unsafe. Type check passed. Not run in a browser, with NEAR AI or with live funds |
-| 2026-12-11 | A script with stand-in Aave, balance and database modules, running the real withdrawal check and agent (local parser) | Which phrasings are asked about and which are not; the options offered for vague withdrawals; each offered option maps to the intended command. Type check passed. Not run in a browser or with NEAR AI |
+| 2026-12-12 | A script with stand-in Aave and balance modules, running the real route reader and planner | "Withdraw all ETH balance from True Market wallet" is explained, not sent to Aave; a range of phrasings of withdraw, deposit, move and lend; each offered option reads back as a command that runs. Type check passed. Not run in a browser or with NEAR AI |
 | 2026-11-28 | An in-memory PostgreSQL (PGlite) and a stand-in Gateway | Setup, migration, encryption, single use, locks, account creation, signing, withdrawal |
 
 | Not yet verified | Detail |

@@ -293,28 +293,77 @@ Nothing is ordered until you answer, and the quote still needs **Sign**. How it 
 
 The AI Trading Agent does not guess. It asks in the chat box, shows the possible answers as buttons where it can, and moves nothing until you answer. You can also type your own answer.
 
+### Where funds come from, and where they go
+
+Funds move between three places. "Withdraw", "deposit", "move" and "lend" name none of them on their own, so the Agent makes both ends clear **before** it quotes anything.
+
+| Place | What it is |
+| --- | --- |
+| **True Markets wallet** | The gateway wallet that holds what you buy and deposit |
+| **Connected wallet** | Your browser wallet |
+| **Aave V4** | The Coinbase Stocks market on Base: bStocks as collateral, USDC borrowed |
+
+| From → to | What the Agent does | Command |
+| --- | --- | --- |
+| True Markets wallet → connected wallet | bStocks and USDC | `lend transfer` |
+| Connected wallet → Aave V4 | bStocks, as collateral | `lend deposit` |
+| Aave V4 → connected wallet | bStock collateral | `lend withdraw` |
+| True Markets wallet → connected wallet, any other asset (ETH, …) | Not by chat. Says so, and points to **Withdraw** in the wallet menu | none |
+| Connected wallet → True Markets wallet | Not by chat. Points to **Deposit** in the wallet menu | none |
+| True Markets wallet ⇄ Aave V4 directly | Explains the two orders through the connected wallet, and offers the first | none |
+
+The verb settles an end only where there is no other choice:
+
+| Prompt | Read as |
+| --- | --- |
+| "Lend / supply …" | connected wallet → Aave V4 |
+| "… into Aave", "Deposit … into Aave" | from the connected wallet |
+| "Withdraw …" | paid to the connected wallet |
+| "… from Aave", "… my NVDAC collateral" | from Aave V4, to the connected wallet |
+| "… from my True Markets wallet" | from the True Markets wallet, to the connected wallet |
+| "Withdraw funds", "Deposit funds", "Move funds", "Move funds to my connected wallet", "Withdraw 2 TSLAC" | **Unclear: asks** |
+
+A verb that contradicts an end is never guessed. The Agent asks, offering the moves that do exist:
+
+| Prompt | Why it is asked |
+| --- | --- |
+| "Withdraw 2 NVDAC to Aave" | "Withdraw" pays out to the connected wallet. Putting funds into Aave is "lend" |
+| "Withdraw … from my connected wallet" | "Withdraw" takes funds out of the True Markets wallet or Aave |
+| "Deposit … from my True Markets wallet" | Funds go to the connected wallet first. Aave takes them only from there |
+| "Deposit … into my connected wallet" | "Deposit" puts funds into Aave or the True Markets wallet |
+| "Lend … from Aave", "Lend … from my True Markets wallet" | Lending takes funds from the connected wallet |
+| Both ends the same place | Which two places were meant |
+
+"Put", "add … as collateral" and "stake" are read as deposit or lend, and "take … out of" as withdraw.
+
+### What it asks
+
 | You say | What is unclear | The options offered |
 | --- | --- | --- |
-| "Withdraw funds" / "Move funds to connected wallet" | From where, which asset, how much | One per balance: each bStock or USDC in your **True Markets wallet**, and each bStock you can withdraw from **Aave V4** |
-| "Withdraw 2 TSLAC" | From where | "2 TSLAC" from the True Markets wallet or from Aave, whichever hold it |
-| "Withdraw from Aave" | Which asset, how much | "all" of each bStock you can withdraw from Aave |
+| "Withdraw funds" / "Move funds to connected wallet" | Where from, which asset, how much | One per balance: each bStock or USDC in your True Markets wallet, and each bStock you can withdraw from Aave |
+| "Deposit funds" | Where to | Each bStock in your connected wallet to lend. For the True Markets wallet it points to **Deposit** in the wallet menu |
+| "Withdraw 2 TSLAC" | Where from | "2 TSLAC" from the True Markets wallet or from Aave, whichever hold it |
+| "Withdraw all ETH balance from my True Markets wallet" | Nothing: the Agent cannot move ETH | None. It says so and points to **Withdraw** in the wallet menu |
 | "Buy $50 of SPY" | [Which chain](#choosing-a-chain) | Each chain that lists the ticker |
 | "Buy $50 of AAPL", listed only as `AAPLC`, `AAPLX`, … | Which token | The same order with each listed symbol |
 | Anything else the AI model cannot understand | Whatever is missing | Options written by the model, when the possible answers are known; otherwise an open question |
 
 ```mermaid
 flowchart TD
-  P["Your prompt"] --> W{"A withdrawal with the source,<br/>asset or amount missing?"}
-  W -- yes --> B["Server reads your balances<br/>(True Markets wallet + Aave V4)"]
-  B --> O["Question + one button per choice"]
-  W -- no --> L{"Does the AI model<br/>understand it?"}
+  P["Your prompt"] --> M{"Moves funds between the<br/>True Markets wallet, connected<br/>wallet and Aave V4?"}
+  M -- yes --> E{"Both ends, the asset<br/>and the amount clear?"}
+  E -- yes --> S{"Can the Agent make<br/>that move?"}
+  S -- yes --> C["Runs the exact lend command<br/>(Sign is still needed)"]
+  S -- no --> X["Explains, and points to the<br/>wallet menu or the two orders"]
+  E -- no --> B["Reads your balances"] --> O["Question + one button per choice"]
+  M -- no --> L{"Does the AI model<br/>understand it?"}
+  L -- yes --> C2["Runs the command"]
   L -- no --> Q["Question + buttons<br/>where the answers are known"]
-  L -- yes --> C["Runs the command<br/>(any funds move needs Sign)"]
   O -- "click or type" --> P
   Q -- "click or type" --> P
 ```
 
-Both wallets send to your connected wallet, which is why "Move funds to connected wallet" is still a question. Naming the asset with that destination ("Move 0.5 NVDAC to my connected wallet") means the True Markets wallet. Assets the Agent cannot move, such as ETH, are withdrawn from the [wallet menu](#wallets-funds-and-the-chat-lock).
+A clear order is run by the server as the exact command, not left to the AI model, so it cannot be misread. Each button sends a full order that names both ends, which is why it needs no second question.
 
 ## Order sizing and swaps
 
@@ -373,7 +422,7 @@ The True Markets (gateway) wallet cannot sign an Aave transaction: the Gateway s
 
 | Flow | You say | The Agent runs | What moves | Who signs after **Sign** |
 | --- | --- | --- | --- | --- |
-| **1. Move** | "Move 0.5 NVDAC to my connected wallet" | `lend transfer NVDAC 0.5` | True Markets wallet → connected wallet | The server, through the Gateway |
+| **1. Move** | "Move 0.5 NVDAC from my True Markets wallet to my connected wallet" | `lend transfer NVDAC 0.5` | True Markets wallet → connected wallet | The server, through the Gateway |
 | **2. Lend** | "Lend 0.5 NVDAC" | `lend deposit NVDAC 0.5` | Connected wallet → Aave V4, as collateral | The connected wallet |
 | **3. Borrow** | "Borrow 50 USDC" | `lend borrow USDC 50` | USDC: Aave V4 → connected wallet | The connected wallet |
 
@@ -407,7 +456,7 @@ The Agent asks in the chat box and waits (5 minutes) for **Yes** or **No**. Noth
 | **Flow 2:** the connected wallet is short by 5% or less (usually the transfer fee) | Lend what it holds instead? | Quotes that deposit |
 | **Flow 2:** the connected wallet is short by more | First move the rest (flow 1)? | Quotes the transfer |
 | "Withdraw", with nothing on Aave but tokens in the True Markets wallet | Did you mean move them to your connected wallet? | Quotes the transfer |
-| The request is [unclear](#when-your-request-is-unclear) (for example "Withdraw 1 TSLAC": from where?) | A question with options, instead of Yes / No | Click an option or type your answer |
+| The request is [unclear](#when-your-request-is-unclear) (for example "Withdraw 1 TSLAC": from the True Markets wallet or from Aave?) | A question with options, instead of Yes / No | Click an option or type your answer |
 
 The server matches your yes or no itself. The AI model cannot approve anything.
 
@@ -454,7 +503,7 @@ sequenceDiagram
   participant P as Aave V4 on Base
 
   Note over U,P: Flow 1 - Move
-  U->>B: "Move 0.5 NVDAC to my connected wallet"
+  U->>B: "Move 0.5 NVDAC from my True Markets wallet to my connected wallet"
   B->>S: POST /api/agent
   S->>T: Read balances, prepare the transfer
   S-->>B: Quote (amount, fee, you receive)

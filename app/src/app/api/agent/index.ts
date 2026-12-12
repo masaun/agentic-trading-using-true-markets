@@ -1,7 +1,7 @@
 import { execute, type CmdResult, type Ctx } from "./agent-skills/scripts/cli";
 import { chainAnswer, chainLabel } from "../truemarkets/chains";
 import type { StoredUser } from "../truemarkets/store";
-import { askWithdrawal, isComplete, readWithdrawal } from "./clarify";
+import { planRoute, readRoute } from "./clarify";
 import { loadSkillPrompt, nearChat, parseHeuristic, parseTurn, type ChatMsg } from "./llm";
 import { saveQuestion, takeApproval, takeDraft, takeQuestion } from "./pending";
 import type { AgentEvent } from "./types";
@@ -36,7 +36,8 @@ const awaitingUser = (r: CmdResult) => (r.data as { awaitingUser?: boolean } | u
  * An order that names no chain stops at a "which chain?" question; the answer is matched here, without the LLM.
  * So is "yes" or "no" to a question that needs the user's approval (a risky borrow, for example).
  * When the request is unclear, the Agent asks, with answers to click where it can, and runs nothing that moves funds.
- * A withdrawal that does not say where from, what or how much is asked about here, without the LLM (see clarify.ts).
+ * Funds moving between the True Markets wallet, the connected wallet and Aave V4 are read here, without the LLM: an
+ * unclear end, asset or amount is asked about, and a clear order runs as the exact command (see clarify.ts).
  */
 export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
   const ctx: Ctx = { user, emit, prompt, tradesLeft: { n: 1 }, viaAgent: true };
@@ -70,19 +71,22 @@ export async function runAgent(user: StoredUser, prompt: string, emit: Emit) {
     return emit({ type: "reply", text: r.ok && !awaitingUser(r) ? QUOTE_READY : r.text });
   }
 
-  // An answer to the model's question is left to the model, which knows what was asked.
-  const withdrawal = !question || !process.env.NEAR_AI_API_KEY ? readWithdrawal(prompt) : undefined;
-  if (withdrawal && !isComplete(withdrawal)) {
-    // If the choices cannot be read, the usual path still handles the request.
-    const asked = await askWithdrawal(user, withdrawal).catch(() => undefined);
-    if (asked) {
-      step("clarify", "Checking where you can withdraw from", "done");
-      if (asked.options.length) {
-        await saveQuestion(user.userId, { prompt, question: asked.question });
-        emit({ type: "options", options: asked.options });
-      }
-      return emit({ type: "reply", text: asked.question });
-    }
+  // Funds that move between the True Markets wallet, the connected wallet and Aave: both ends must be clear (see clarify.ts).
+  const route = readRoute(prompt);
+  const plan = route ? await planRoute(user, route).catch(() => undefined) : undefined;
+  if (plan?.kind === "run") {
+    step("route", "Reading where the funds go", "done", `tmcli ${plan.command.join(" ")}`);
+    const r = await execute(plan.command, ctx);
+    return emit({ type: "reply", text: loanReply(r) });
+  }
+  // With a question of the model's open, the model that asked reads the answer.
+  if (plan && (!question || !process.env.NEAR_AI_API_KEY)) {
+    step("route", "Checking where the funds come from and go to", "done");
+    const options = plan.options ?? [];
+    const text = plan.kind === "ask" ? plan.question : plan.text;
+    if (options.length) emit({ type: "options", options });
+    if (plan.kind === "ask") await saveQuestion(user.userId, { prompt, question: text });
+    return emit({ type: "reply", text });
   }
 
   if (!process.env.NEAR_AI_API_KEY) {
