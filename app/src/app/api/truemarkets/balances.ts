@@ -1,6 +1,8 @@
+import { createPublicClient, erc20Abi, formatUnits, getAddress, http } from "viem";
 import type { TokenBalance } from "@/components/types";
 import { evmChain } from "./chains";
 import * as tm from "./client";
+import { depositAssets } from "./funds";
 import { KNOWN_CHAINS, isTestNetwork, normalizeChain } from "./explorer";
 import { STABLES } from "./portfolio";
 import type { StoredUser } from "./store";
@@ -43,4 +45,26 @@ export async function tokenBalances(user: StoredUser): Promise<TokenBalance[]> {
       };
     })
     .sort((a, b) => a.chain.localeCompare(b.chain) || a.symbol.localeCompare(b.symbol));
+}
+
+/** Non-zero stablecoin and native balances of the user's connected (browser) wallet, read on-chain from the chains deposits use.
+ *  A chain whose RPC fails is skipped, so one outage does not hide the rest. */
+export async function connectedWalletBalances(user: StoredUser): Promise<TokenBalance[]> {
+  const owner = getAddress(user.externalWallet);
+  const [assets, price] = await Promise.all([depositAssets(), pricer(user)]);
+  const rows = await Promise.all(assets.map(async (a): Promise<TokenBalance | null> => {
+    try {
+      const client = createPublicClient({ transport: http(a.evm.rpcUrls[0]) });
+      const units = a.token
+        ? await client.readContract({ address: a.token, abi: erc20Abi, functionName: "balanceOf", args: [owner] })
+        : await client.getBalance({ address: owner });
+      if (units <= 0n) return null;
+      const total = formatUnits(units, a.decimals);
+      const usd = price({ symbol: a.symbol, chain: a.chain, stable: !!a.token });
+      return { symbol: a.symbol, chain: a.chain, wallet: "evm", total, value: usd === undefined ? undefined : Number(total) * usd };
+    } catch {
+      return null;
+    }
+  }));
+  return rows.flatMap((r) => (r ? [r] : [])).sort((a, b) => a.chain.localeCompare(b.chain) || a.symbol.localeCompare(b.symbol));
 }

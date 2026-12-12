@@ -17,7 +17,7 @@ export class FundsError extends Error {}
 let catalog: { assets: DepositAsset[]; exp: number } | null = null;
 
 /** Stablecoins and native coins on supported EVM chains. */
-async function depositAssets(): Promise<DepositAsset[]> {
+export async function depositAssets(): Promise<DepositAsset[]> {
   if (catalog && catalog.exp > Date.now()) return catalog.assets;
   const assets = (await tm.listAssets()).flatMap((a): DepositAsset[] => {
     const chain = evmChain(a.chain);

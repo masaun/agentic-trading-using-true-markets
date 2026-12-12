@@ -2,6 +2,7 @@
 
 import type { View } from "@/components/Sidebar";
 import type { Account } from "@/components/types";
+import BalanceSummary from "./BalanceSummary";
 import Icon, { type IconName } from "./icons";
 import RegistryLink from "./RegistryLink";
 import { useCopy } from "./useCopy";
@@ -34,6 +35,7 @@ export default function AccountMenu({ account, onClose, onNavigate }: { account:
   const then = (action: () => void) => () => { onClose(); action(); };
   return (
     <div className="account-menu" role="dialog" aria-label="Account">
+      <BalanceSummary key={account.userId} />
       <WalletCards key={account.userId} wallets={account.wallets} onFunds={(tab) => then(() => openFunds(tab))()} />
       <RegistryLink />
       <div className="menu-rows">

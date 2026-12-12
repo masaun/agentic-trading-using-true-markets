@@ -92,7 +92,7 @@ export default function WalletCards({ wallets, onFunds }: { wallets: Account["wa
   return (
     <div className="wallet-cards">
       {/* The same sum as the top bar: exchange and unrecognised venues are not True Markets wallets. */}
-      <Card title="Total balance of your True Markets wallet" rows={balances?.filter((b) => b.wallet !== "other")} loading={loading}>
+      <Card title="True Markets gateway wallet" rows={balances?.filter((b) => b.wallet !== "other")} loading={loading}>
         {sorted.map((w) => {
           const name = NAMES[w.chain_family] ?? w.chain_family;
           return (
