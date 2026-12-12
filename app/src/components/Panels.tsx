@@ -135,7 +135,7 @@ export function LendingHistory({ account }: { account: Account | null }) {
         <div className="empty">No lending or borrowing yet. Ask the agent on Lending to lend or borrow against a bStock.</div>
       ) : (
         <table className="data">
-          <thead><tr><th>Time</th><th>Action</th><th>Asset</th><th>Amount</th><th>Network</th><th>Transaction hash</th></tr></thead>
+          <thead><tr><th>Time</th><th>Action</th><th>Asset</th><th>Amount</th><th>Platform</th><th>Network</th><th>Transaction hash</th></tr></thead>
           <tbody>
             {loans.map((l) => (
               <tr key={l.loanId} title={`Action ${l.loanId}`}>
@@ -143,6 +143,7 @@ export function LendingHistory({ account }: { account: Account | null }) {
                 <td><span className="badge">{LOAN_ACTIONS[l.action] ?? l.action}</span></td>
                 <td>{l.symbol}</td>
                 <td>{l.amount}</td>
+                <td>{l.platform ?? "AAVE v4"}</td>
                 <td>{l.txs[0]?.chain ?? "base"}</td>
                 <td><TxLinks txs={l.txs} venue="defi" status="complete" short /></td>
               </tr>

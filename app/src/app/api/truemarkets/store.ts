@@ -34,6 +34,8 @@ export interface LoanRecord {
   action: "deposit" | "borrow" | "repay" | "withdraw" | "transfer" | "send";
   symbol: string;
   amount: string;
+  /** Lending / borrowing platform, e.g. "AAVE v4". Records saved before this field existed are all Aave V4. */
+  platform?: string;
   txs: TxLink[];
 }
 

@@ -32,7 +32,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
   const rec: LoanRecord = {
-    loanId: crypto.randomUUID(), at: new Date().toISOString(), action: b.action, symbol: b.symbol, amount: b.amount,
+    loanId: crypto.randomUUID(), at: new Date().toISOString(), action: b.action, symbol: b.symbol, amount: b.amount, platform: "AAVE v4",
     // The explorer link comes from the server's own list of chains, not from the browser.
     txs: txs.map((t: any) => ({ chain: "base", hash: t.hash, url: explorerUrl("base", t.hash) })),
   };

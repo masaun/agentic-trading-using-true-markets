@@ -46,7 +46,7 @@ async function describer() {
   return (symbol: string, stable = STABLES.has(symbol)) => {
     const s = bySymbol.get(symbol.toUpperCase());
     const kind: HoldingKind = stable ? "cash" : !s ? "other" : s.etf ? "etf" : "stock";
-    return { symbol, name: stable ? "Cash" : s?.name, icon: s?.icon, kind };
+    return { symbol, name: stable ? "Cash" : s?.name, icon: s?.icon ?? (symbol.toUpperCase() === "USDC" ? "/usdc.svg" : undefined), kind };
   };
 }
 
