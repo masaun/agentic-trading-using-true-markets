@@ -14,19 +14,39 @@ export default function BalanceSummary() {
   ];
   const chains = [...Map.groupBy(connected ?? [], (b) => b.chain)];
   return (
-    <section className="balance-summary" aria-label="Balances">
-      {lines.map(([label, value], i) => (
-        <div key={label} className={i === 0 ? "balance-line total" : "balance-line"}>
-          <span>{label}</span>
-          <b>{value}</b>
-        </div>
-      ))}
+    <>
+      <section className="balance-summary" aria-label="Balances">
+        {lines.map(([label, value], i) => (
+          <div key={label} className={i === 0 ? "balance-line total" : "balance-line"}>
+            <span>{label}</span>
+            <b>{value}</b>
+          </div>
+        ))}
+        {connected?.length === 0 && <div className="note">No tokens in the connected wallet.</div>}
+        {err && (
+          <div role="alert">
+            <span className="err">Could not load all balances: {err}</span>{" "}
+            <button className="link" onClick={retry}>Retry</button>
+          </div>
+        )}
+      </section>
       {chains.length > 0 && (
-        <div className="balance-chains" aria-label="Connected wallet by chain">
-          <div className="note">Connected wallet by chain</div>
+        // Like the True Markets gateway wallet card: an outlined card around one gray sub-card per chain.
+        <section className="wallet-card wallet-total connected-card" aria-label="Connected wallet by chain">
+          <div className="card-top">
+            <div className="card-summary">
+              <div className="card-title">Connected wallet by chain</div>
+              <div className="card-equity">{equityOf(connected)}</div>
+            </div>
+          </div>
           {chains.map(([chain, rows]) => (
-            <div key={chain} className="balance-chain">
-              <div className="balance-line"><span>{chain}</span><b>{equityOf(rows)}</b></div>
+            <section key={chain} className="wallet-card" aria-label={chain}>
+              <div className="card-top">
+                <div className="card-summary">
+                  <div className="card-title chain-name">{chain}</div>
+                  <div className="card-equity">{equityOf(rows)}</div>
+                </div>
+              </div>
               <ul className="balances">
                 {rows.map((b) => (
                   <li key={b.symbol}>
@@ -35,17 +55,10 @@ export default function BalanceSummary() {
                   </li>
                 ))}
               </ul>
-            </div>
+            </section>
           ))}
-        </div>
+        </section>
       )}
-      {connected?.length === 0 && <div className="note">No tokens in the connected wallet.</div>}
-      {err && (
-        <div role="alert">
-          <span className="err">Could not load all balances: {err}</span>{" "}
-          <button className="link" onClick={retry}>Retry</button>
-        </div>
-      )}
-    </section>
+    </>
   );
 }
