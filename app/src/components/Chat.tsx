@@ -13,6 +13,12 @@ interface LendDone { action: LendQuote["action"]; symbol: string; amount: string
 interface Turn { id: number; prompt: string; steps: StepEvent[]; reply?: string; result?: TradeResult; quote?: TradeQuote; lend?: LendQuote; lendDone?: LendDone; chains?: ChainOption[]; options?: AskOption[]; approval?: boolean; decided?: "signing" | "cancelled" | "done"; busy: boolean }
 
 const EXAMPLES = ["Buy $50 of SPY", "Buy 2 shares of NVDA", "Sell $25 of TSLA"];
+/** Aave V4 (Base) prompts, shown under the trade examples so a user can see how to lend, borrow and repay. */
+const AAVE_EXAMPLES = [
+  { label: "Lend", prompt: "Lend 1 TSLAC" },
+  { label: "Borrow", prompt: "Borrow 50 USDC" },
+  { label: "Repay", prompt: "Repay 50 USDC" },
+];
 
 export default function Chat({ account, walletConnected, onSymbol, onPolicy, examples = EXAMPLES, placeholder = "e.g. Buy $50 of SPY", onLendingDone }: {
   account: Account | null; walletConnected: boolean; onSymbol: (s: string) => void; onPolicy: () => void;
@@ -173,6 +179,14 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
             <div className="chips" style={{ justifyContent: "center", marginTop: 12 }}>
               {examples.map((e) => <button key={e} className="chip" onClick={() => setText(e)}>{e}</button>)}
             </div>
+            {examples === EXAMPLES && (
+              <>
+                <div className="note" style={{ marginTop: 16 }}>Lend, borrow and repay on Aave V4 (Base). Click an example to try it:</div>
+                <div className="chips" style={{ justifyContent: "center", marginTop: 8 }}>
+                  {AAVE_EXAMPLES.map((e) => <button key={e.prompt} className="chip" title={e.label} onClick={() => setText(e.prompt)}>{e.label}: “{e.prompt}”</button>)}
+                </div>
+              </>
+            )}
           </div>
         )}
         {turns.map((t, i) => (
