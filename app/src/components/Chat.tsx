@@ -181,7 +181,7 @@ export default function Chat({ account, walletConnected, onSymbol, onPolicy, exa
             </div>
             {examples === EXAMPLES && (
               <>
-                <div className="note" style={{ marginTop: 16 }}>Lend, borrow and repay on Aave V4 (Base). Click an example to try it:</div>
+                <div style={{ marginTop: 16 }}>Tell the agent what to lend, borrow and repay on Aave V4's Coinbase Stocks Market (on Base).</div>
                 <div className="chips" style={{ justifyContent: "center", marginTop: 8 }}>
                   {AAVE_EXAMPLES.map((e) => <button key={e.prompt} className="chip" title={e.label} onClick={() => setText(e.prompt)}>{e.label}: “{e.prompt}”</button>)}
                 </div>
